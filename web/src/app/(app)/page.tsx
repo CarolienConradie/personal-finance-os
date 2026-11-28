@@ -1,0 +1,142 @@
+import { CreditCard, Gauge, Percent, PieChart, Receipt, Wallet } from 'lucide-react'
+import { getLegacyDashboardData, getLegacyGoals } from '@/lib/legacy-dashboard'
+import { formatDate, formatMoney, formatRate, relativeDay } from '@/lib/legacy/format'
+import { AccountsPanel } from '@/components/legacy/dashboard/accounts-panel'
+import { AlertsPanel } from '@/components/legacy/dashboard/alerts-panel'
+import { BudgetUpcomingRow } from '@/components/legacy/dashboard/budget-upcoming-row'
+import { CashFlowPanel } from '@/components/legacy/dashboard/cash-flow-panel'
+import { GoalsPanel } from '@/components/legacy/dashboard/goals-panel'
+import { KpiCard } from '@/components/legacy/dashboard/kpi-card'
+import { NetWorthPanel } from '@/components/legacy/dashboard/net-worth-panel'
+import { SpendingPanel } from '@/components/legacy/dashboard/spending-panel'
+import { TfsaPanel } from '@/components/legacy/dashboard/tfsa-panel'
+import { Badge } from '@/components/legacy/ui/badge'
+
+export default async function DashboardPage() {
+  const [dashboard, goals] = await Promise.all([getLegacyDashboardData(), getLegacyGoals()])
+  const { kpis, charts, budget, upcoming, accounts, tfsa, alerts, payday, period } = dashboard
+  const budgetAvailable = kpis.budget_available_minor ?? 0
+  const spendableCards = [
+    {
+      value: kpis.discretionary_minor,
+      node: (
+        <KpiCard
+          key="spendable"
+          label="Spendable now"
+          value={formatMoney(kpis.discretionary_minor)}
+          hint="Cleared cash outside reserved accounts, minus scheduled credit card payments (next 30 days)"
+          icon={Gauge}
+          tone={kpis.discretionary_minor < 0 ? 'terracotta' : 'emerald'}
+          footerClassName="pt-2"
+        />
+      ),
+    },
+    {
+      value: budgetAvailable,
+      node: (
+        <KpiCard
+          key="budget"
+          label="Budget spendable"
+          value={formatMoney(budgetAvailable)}
+          hint="Budget left after committed payments are reserved — available for other spending"
+          icon={PieChart}
+          tone={budgetAvailable < 0 ? 'terracotta' : 'emerald'}
+          footerClassName="pt-2"
+          badge={
+            <Badge tone="neutral">
+              {formatMoney(kpis.budget_remaining_minor ?? 0, { decimals: 0 })} before commitments
+            </Badge>
+          }
+        />
+      ),
+    },
+  ].sort((left, right) => left.value - right.value)
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone="emerald">{period.label}</Badge>
+        <Badge tone="neutral">
+          Payday {relativeDay(payday.next_date)} · {formatMoney(kpis.income_expected_minor)} expected
+        </Badge>
+        {payday.adjusted ? (
+          <Badge tone="ochre">
+            Shifted from {formatDate(payday.nominal_date, 'd MMM')} for{' '}
+            {payday.reason === 'weekend' ? 'the weekend' : 'a public holiday'}
+          </Badge>
+        ) : null}
+        <Badge tone="slate">Data as of {formatDate(dashboard.as_of)}</Badge>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <div className="h-full xl:col-span-2">
+          <NetWorthPanel kpis={kpis} series={charts.net_worth} asOf={dashboard.as_of} />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+          {spendableCards.map(({ node }) => node)}
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiCard
+          label="Income received"
+          value={formatMoney(kpis.income_received_minor)}
+          hint={`of ${formatMoney(kpis.income_expected_minor)} expected`}
+          icon={Wallet}
+          tone="emerald"
+        />
+        <KpiCard
+          label="Expenses this month"
+          value={formatMoney(kpis.expenses_minor)}
+          hint={`${period.label} to date`}
+          icon={Receipt}
+          tone="ochre"
+        />
+        <KpiCard
+          label="Savings rate"
+          value={kpis.savings_rate === null ? '—' : formatRate(kpis.savings_rate)}
+          hint="Trailing 3 complete months"
+          icon={Percent}
+          tone="slate"
+        />
+        <KpiCard
+          label="Credit card"
+          value={
+            kpis.credit_card_outstanding_minor > 0
+              ? formatMoney(kpis.credit_card_outstanding_minor)
+              : kpis.credit_card_credit_minor > 0
+                ? `+${formatMoney(kpis.credit_card_credit_minor, { decimals: 2 })}`
+                : formatMoney(0)
+          }
+          hint={
+            kpis.credit_card_outstanding_minor > 0
+              ? 'Current outstanding balance'
+              : kpis.credit_card_credit_minor > 0
+                ? 'In credit — nothing owed'
+                : 'Nothing owed'
+          }
+          icon={CreditCard}
+          tone={kpis.credit_card_outstanding_minor > 0 ? 'terracotta' : 'emerald'}
+        />
+      </div>
+
+      <AlertsPanel alerts={alerts} />
+
+      <div className="grid gap-4 xl:grid-cols-3">
+        <div className="h-full xl:col-span-2">
+          <CashFlowPanel data={charts.income_vs_expenses} />
+        </div>
+        <SpendingPanel data={charts.spending_by_category} />
+      </div>
+
+      <BudgetUpcomingRow budget={budget} upcoming={upcoming} />
+
+      <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <AccountsPanel accounts={accounts} />
+        <GoalsPanel goals={goals} />
+        <TfsaPanel taxYear={tfsa} />
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,1462 @@
+import { prisma } from "@/lib/db";
+import {
+  addDays,
+  addMonthsNoOverflow,
+  dateKey,
+  endOfMonth,
+  fromDateKey,
+  nextPaydayDetails,
+  previousBusinessDay,
+  startOfDay,
+  startOfMonth,
+} from "@/lib/dates";
+import type {
+  DashboardAlert,
+  ForecastData,
+  ForecastDay,
+  ForecastEvent,
+  ReconciliationData,
+  ReconciliationItem,
+} from "@/lib/legacy/api";
+import {
+  DISMISSED_EVENT_EXPIRY_DAYS,
+  transferCategorySlugs,
+  metadataBeneficiary,
+  normaliseDetectedDescription,
+  titleCase,
+  toDateString,
+  toMoney,
+} from "@/lib/legacy/shared";
+
+type PaymentStrategy = "minimum" | "statement" | "full_balance" | "median";
+
+interface InternalEvent {
+  date: string;
+  title: string;
+  kind: string;
+  referenceId: number | string;
+  amountMinor: bigint;
+  accountId: number | null;
+  accountName: string;
+  toAccountId: number | null;
+  toAccountName: string | null;
+  category: string | null;
+  categoryColor: string | null;
+  categorySlug?: string | null;
+  status: string;
+  confirmed: boolean;
+  cadenceLabel?: string;
+  patternKey?: string;
+  paymentStrategy?: PaymentStrategy;
+}
+
+interface DetectedItem {
+  key: string;
+  name: string;
+  amountMinor: number;
+  cadenceLabel: string;
+  nextDate: string;
+  accountId: number;
+  accountName: string;
+  category: string | null;
+  categoryColor: string | null;
+  categorySlug: string | null;
+}
+
+interface TransactionWithRelations {
+  id: number;
+  accountId: number;
+  occurredOn: Date;
+  description: string;
+  amountMinor: bigint;
+  currency: string;
+  account: { id: number; name: string; type: string; isActive: boolean } | null;
+  category: { name: string; color: string | null; slug: string } | null;
+}
+
+function maxBigInt(left: bigint, right: bigint): bigint {
+  return left > right ? left : right;
+}
+
+function minBigInt(left: bigint, right: bigint): bigint {
+  return left < right ? left : right;
+}
+
+function sumBalances(balances: Map<number, bigint>, ids: number[]): bigint {
+  let total = 0n;
+  for (const id of ids) {
+    total += balances.get(id) ?? 0n;
+  }
+  return total;
+}
+
+function moneyMessage(minor: bigint): string {
+  const [whole, decimals] = (Math.abs(Number(minor)) / 100).toFixed(2).split(".");
+  return `R${whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ")},${decimals}`;
+}
+
+function dayLabel(date: Date): string {
+  return new Intl.DateTimeFormat("en-ZA", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function advanceFrequency(
+  frequency: string,
+  date: Date,
+  intervalCount: number,
+  intervalDays: number | null,
+): Date {
+  switch (frequency) {
+    case "weekly":
+      return addDays(date, intervalCount * 7);
+    case "fortnightly":
+      return addDays(date, intervalCount * 14);
+    case "monthly":
+      return addMonthsNoOverflow(date, intervalCount);
+    case "quarterly":
+      return addMonthsNoOverflow(date, intervalCount * 3);
+    case "annually":
+      return addMonthsNoOverflow(date, intervalCount * 12);
+    default:
+      return addDays(date, (intervalDays ?? 30) * intervalCount);
+  }
+}
+
+function withDayOfMonth(date: Date, day: number | null): Date {
+  if (!day) return date;
+  const lastDay = endOfMonth(date).getUTCDate();
+  const next = new Date(date);
+  next.setUTCDate(Math.min(day, lastDay));
+  return next;
+}
+
+async function materialiseSchedules(until: Date): Promise<void> {
+  const end = startOfDay(until);
+  const [payments, sources, existingRecurring, existingIncome] = await Promise.all([
+    prisma.recurringPayment.findMany({
+      where: { isActive: true, deletedAt: null },
+    }),
+    prisma.incomeSource.findMany({ where: { isActive: true } }),
+    prisma.recurringOccurrence.findMany({
+      where: { dueDate: { lte: end } },
+      select: { recurringPaymentId: true, dueDate: true },
+    }),
+    prisma.incomeOccurrence.findMany({
+      where: { expectedDate: { lte: end } },
+      select: { incomeSourceId: true, expectedDate: true },
+    }),
+  ]);
+
+  const recurringKeys = new Set(
+    existingRecurring.map((item) => `${item.recurringPaymentId}:${dateKey(item.dueDate)}`),
+  );
+  const incomeKeys = new Set(
+    existingIncome.map((item) => `${item.incomeSourceId}:${dateKey(item.expectedDate)}`),
+  );
+  const newRecurring: Array<{
+    recurringPaymentId: number;
+    dueDate: Date;
+    amountMinor: bigint;
+    status: string;
+  }> = [];
+  const newIncome: Array<{
+    incomeSourceId: number;
+    expectedDate: Date;
+    expectedAmountMinor: bigint;
+    status: string;
+  }> = [];
+
+  for (const payment of payments) {
+    let current = startOfDay(payment.nextDueDate ?? payment.startDate);
+    if (payment.startDate && current < startOfDay(payment.startDate)) {
+      current = startOfDay(payment.startDate);
+    }
+
+    let guard = 0;
+    while (current <= end && guard < 500) {
+      if (payment.endDate && current > startOfDay(payment.endDate)) break;
+
+      const key = `${payment.id}:${dateKey(current)}`;
+      if (!recurringKeys.has(key)) {
+        recurringKeys.add(key);
+        newRecurring.push({
+          recurringPaymentId: payment.id,
+          dueDate: current,
+          amountMinor: payment.amountMinor,
+          status: "scheduled",
+        });
+      }
+
+      let next = advanceFrequency(
+        payment.frequency,
+        current,
+        Math.max(1, payment.intervalCount),
+        payment.intervalDays,
+      );
+      if (["monthly", "quarterly", "annually"].includes(payment.frequency)) {
+        next = withDayOfMonth(next, payment.dayOfMonth);
+      }
+      current = startOfDay(next);
+      guard += 1;
+    }
+  }
+
+  // Dates each source is scheduled to pay on, so occurrences left behind by an older
+  // schedule can be cleared out below.
+  const scheduledIncomeDates = new Map<number, Set<string>>();
+
+  for (const source of sources) {
+    let current = startOfDay(source.nextExpectedDate ?? source.startDate ?? end);
+    if (source.startDate && current < startOfDay(source.startDate)) {
+      current = startOfDay(source.startDate);
+    }
+
+    const scheduled = new Set<string>();
+    scheduledIncomeDates.set(source.id, scheduled);
+
+    let guard = 0;
+    while (current <= end && guard < 500) {
+      if (source.endDate && current > startOfDay(source.endDate)) break;
+
+      // Payday that lands on a weekend or a public holiday is paid on the working day
+      // before it, never after. `current` stays on the nominal day so the schedule is
+      // measured from the 25th each month rather than drifting earlier from whatever
+      // last month's adjusted date happened to be.
+      const paidOn = previousBusinessDay(current);
+
+      scheduled.add(dateKey(paidOn));
+
+      const key = `${source.id}:${dateKey(paidOn)}`;
+      if (!incomeKeys.has(key)) {
+        incomeKeys.add(key);
+        newIncome.push({
+          incomeSourceId: source.id,
+          expectedDate: paidOn,
+          expectedAmountMinor: source.netAmountMinor,
+          status: "expected",
+        });
+      }
+
+      let next = advanceFrequency(source.frequency, current, 1, null);
+      if (["monthly", "quarterly", "annually"].includes(source.frequency)) {
+        next = withDayOfMonth(next, source.expectedDay);
+      }
+      current = startOfDay(next);
+      guard += 1;
+    }
+  }
+
+  await Promise.all([
+    newRecurring.length > 0
+      ? prisma.recurringOccurrence.createMany({ data: newRecurring, skipDuplicates: true })
+      : Promise.resolve(),
+    newIncome.length > 0
+      ? prisma.incomeOccurrence.createMany({ data: newIncome, skipDuplicates: true })
+      : Promise.resolve(),
+  ]);
+
+  // Changing when a source pays — a payslip moving payday from the 17th to the 25th,
+  // say — used to leave the old date sitting in the forecast next to the new one. For
+  // money still to come the schedule is the only truth, so drop what it no longer
+  // expects. Anything already received, or tied to a transaction, is left alone.
+  const today = startOfDay(new Date());
+
+  for (const [sourceId, scheduled] of scheduledIncomeDates) {
+    const stale = await prisma.incomeOccurrence.findMany({
+      where: {
+        incomeSourceId: sourceId,
+        status: "expected",
+        transactionId: null,
+        expectedDate: { gt: today, lte: end },
+      },
+      select: { id: true, expectedDate: true },
+    });
+
+    const staleIds = stale
+      .filter((occurrence) => !scheduled.has(dateKey(occurrence.expectedDate)))
+      .map((occurrence) => occurrence.id);
+
+    if (staleIds.length > 0) {
+      await prisma.incomeOccurrence.deleteMany({ where: { id: { in: staleIds } } });
+    }
+  }
+}
+
+/**
+ * Tie income that has already landed to the occurrence that expected it.
+ *
+ * Nothing moved an occurrence off "expected" when the money actually arrived, so a
+ * salary paid this morning kept showing under what is still to come.
+ */
+async function settleReceivedIncome(today: Date): Promise<void> {
+  const occurrences = await prisma.incomeOccurrence.findMany({
+    where: {
+      status: "expected",
+      transactionId: null,
+      expectedDate: { gte: addDays(today, -60), lte: today },
+      incomeSource: { isActive: true },
+    },
+    include: { incomeSource: { select: { accountId: true } } },
+    orderBy: { expectedDate: "asc" },
+  });
+
+  if (occurrences.length === 0) return;
+
+  for (const occurrence of occurrences) {
+    const accountId = occurrence.incomeSource.accountId;
+    if (accountId === null) continue;
+
+    const candidates = await prisma.transaction.findMany({
+      where: {
+        deletedAt: null,
+        accountId,
+        status: "posted",
+        type: { in: ["income", "interest"] },
+        amountMinor: { gt: 0n },
+        occurredOn: {
+          gte: addDays(occurrence.expectedDate, -7),
+          lte: addDays(occurrence.expectedDate, 7),
+        },
+        incomeOccurrences: { none: {} },
+      },
+      select: { id: true, occurredOn: true, amountMinor: true },
+    });
+
+    if (candidates.length === 0) continue;
+
+    // Prefer the closest amount, then the closest date: a salary can vary with a bonus
+    // or a deduction, so the date alone is not enough to tell two apart.
+    const expected = occurrence.expectedAmountMinor;
+    const best = candidates.reduce((pick, candidate) => {
+      const score = (row: typeof candidate) =>
+        Number(row.amountMinor > expected ? row.amountMinor - expected : expected - row.amountMinor)
+        + Math.abs(
+          Math.round(
+            (row.occurredOn.getTime() - occurrence.expectedDate.getTime()) / 86400000,
+          ),
+        ) * 1000;
+      return score(candidate) < score(pick) ? candidate : pick;
+    });
+
+    await prisma.incomeOccurrence.update({
+      where: { id: occurrence.id },
+      data: {
+        status: "received",
+        actualDate: best.occurredOn,
+        actualAmountMinor: best.amountMinor,
+        transactionId: best.id,
+      },
+    });
+  }
+}
+
+function medianMinor(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[middle];
+  return Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+function nextCreditCardDueDate(
+  detail: { paymentDueDay: number | null },
+  date: Date,
+): Date {
+  const day = detail.paymentDueDay ?? date.getUTCDate();
+  const next = addMonthsNoOverflow(date, 1);
+  const lastDay = endOfMonth(next).getUTCDate();
+  const result = new Date(next);
+  result.setUTCDate(Math.min(day, lastDay));
+  return startOfDay(result);
+}
+
+async function typicalCreditCardPayment(
+  detail: { accountId: number; minimumPaymentMinor: bigint; statementBalanceMinor: bigint },
+  from: Date,
+): Promise<number> {
+  const fallback = Number(
+    maxBigInt(detail.minimumPaymentMinor, detail.statementBalanceMinor),
+  );
+
+  const category = await prisma.category.findFirst({ where: { slug: "financial.credit_card_payment" } });
+  if (!category) return fallback;
+
+  const end = addDays(startOfMonth(from), -1);
+  const start = addMonthsNoOverflow(startOfMonth(end), -5);
+
+  const transactions = await prisma.transaction.findMany({
+    where: {
+      deletedAt: null,
+      accountId: detail.accountId,
+      categoryId: category.id,
+      amountMinor: { gt: 0n },
+      description: { contains: "credit" },
+      occurredOn: { gte: start, lte: end },
+    },
+    select: { occurredOn: true, amountMinor: true },
+  });
+
+  const byMonth = new Map<string, number>();
+  for (const transaction of transactions) {
+    const key = dateKey(transaction.occurredOn).slice(0, 7);
+    byMonth.set(key, (byMonth.get(key) ?? 0) + Number(transaction.amountMinor));
+  }
+
+  const totals = [...byMonth.values()].filter((total) => total > 0).sort((a, b) => a - b);
+  if (totals.length === 0) return fallback;
+
+  if (totals.length >= 4) {
+    const q1 = totals[Math.floor((totals.length - 1) * 0.25)];
+    const q3 = totals[Math.floor((totals.length - 1) * 0.75)];
+    const low = q1 - (q3 - q1) * 1.5;
+    const high = q3 + (q3 - q1) * 1.5;
+    const retained = totals.filter((total) => total >= low && total <= high);
+    if (retained.length > 0) return medianMinor(retained);
+  }
+
+  return medianMinor(totals);
+}
+
+/**
+ * How much is owed on a card at `dueDate`, given today's balance plus the card
+ * activity projected between now and then.
+ *
+ * A credit card balance is negative when money is owed. A *positive* balance means
+ * the card has been paid beyond what was owed and is sitting in credit, so nothing
+ * is due — taking the absolute value here used to turn that credit into a phantom
+ * amount owed, and produced a credit card repayment in the forecast.
+ */
+function projectedCardOutstanding(
+  accountId: number,
+  dueDate: string,
+  balances: Map<number, bigint>,
+  events: InternalEvent[],
+  asOfKey: string,
+): bigint {
+  const balance = balances.get(accountId) ?? 0n;
+  let outstanding = balance < 0n ? -balance : 0n;
+
+  for (const event of events) {
+    if (event.accountId !== accountId) continue;
+    if (event.date <= asOfKey || event.date >= dueDate) continue;
+    outstanding -= event.amountMinor;
+  }
+
+  return maxBigInt(0n, outstanding);
+}
+
+function creditCardPaymentAmount(
+  detail: {
+    accountId: number;
+    minimumPaymentMinor: bigint;
+    statementBalanceMinor: bigint;
+  },
+  strategy: "minimum" | "statement" | "full_balance",
+  dueDate: string,
+  balances: Map<number, bigint>,
+  events: InternalEvent[],
+  asOfKey: string,
+): bigint {
+  const outstanding = projectedCardOutstanding(
+    detail.accountId,
+    dueDate,
+    balances,
+    events,
+    asOfKey,
+  );
+
+  if (strategy === "minimum") {
+    return minBigInt(maxBigInt(0n, detail.minimumPaymentMinor), outstanding);
+  }
+  if (strategy === "statement") {
+    return minBigInt(maxBigInt(0n, detail.statementBalanceMinor), outstanding);
+  }
+  return outstanding;
+}
+
+function inferCadence(gaps: number[]): string | null {
+  if (gaps.length === 0) return null;
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const median = sorted[Math.floor((sorted.length - 1) / 2)];
+  if (median >= 5 && median <= 9) return "weekly";
+  if (median >= 12 && median <= 16) return "fortnightly";
+  if (median >= 25 && median <= 35) return "monthly";
+  if (median >= 85 && median <= 95) return "quarterly";
+  return null;
+}
+
+function cadenceLabel(cadence: string): string {
+  switch (cadence) {
+    case "weekly":
+      return "Weekly";
+    case "fortnightly":
+      return "Every 2 weeks";
+    case "monthly":
+      return "Monthly";
+    case "quarterly":
+      return "Every 3 months";
+    default:
+      return "Recurring";
+  }
+}
+
+function nextDateForCadence(cadence: string, day: number, today: Date, lastDate: Date): Date {
+  const advance = (date: Date): Date => {
+    if (cadence === "weekly") return addDays(date, 7);
+    if (cadence === "fortnightly") return addDays(date, 14);
+    const months = cadence === "quarterly" ? 3 : 1;
+    return withDayOfMonth(addMonthsNoOverflow(date, months), day);
+  };
+
+  let candidate = advance(lastDate);
+  while (candidate <= today) {
+    candidate = advance(candidate);
+  }
+  return candidate;
+}
+
+function inferDay(transactions: Array<{ occurredOn: Date }>): number {
+  const scores = new Map<number, number>();
+
+  for (let candidate = 1; candidate <= 31; candidate += 1) {
+    let score = 0;
+    for (const transaction of transactions) {
+      const lastDay = endOfMonth(transaction.occurredOn).getUTCDate();
+      const expected = Math.min(candidate, lastDay);
+      const difference = Math.abs(transaction.occurredOn.getUTCDate() - expected);
+      if (difference <= 2) score += 3 - difference;
+    }
+    scores.set(candidate, score);
+  }
+
+  const best = Math.max(...scores.values());
+  const candidates = [...scores.entries()]
+    .filter(([, score]) => score === best)
+    .map(([candidate]) => candidate);
+  const lowest = Math.min(...candidates);
+  return lowest >= 26 ? Math.max(...candidates) : lowest;
+}
+
+function chooseAccount(transactions: TransactionWithRelations[]) {
+  const groups = new Map<number, TransactionWithRelations[]>();
+  for (const transaction of transactions) {
+    if (!transaction.account) continue;
+    const group = groups.get(transaction.accountId) ?? [];
+    group.push(transaction);
+    groups.set(transaction.accountId, group);
+  }
+
+  const ordered = [...groups.values()].sort((a, b) => b.length - a.length);
+  let preferred: { id: number; name: string } | null = null;
+
+  for (const items of ordered) {
+    const account = items[0]?.account;
+    if (!account || !account.isActive) continue;
+    if (account.type === "cheque" || account.type === "cash") {
+      return account;
+    }
+    preferred ??= account;
+  }
+
+  return preferred;
+}
+
+function displayName(transactions: TransactionWithRelations[], key: string): string {
+  const candidates = new Map<string, { label: string; count: number; lastDate: string }>();
+
+  for (const transaction of transactions) {
+    let description = transaction.description.replace(/\d{3,}/gu, " ");
+    description = description.replace(/[^a-zA-Z ]+/gu, " ");
+    description = description.replace(/\s+/gu, " ").trim();
+    if (description === "") continue;
+
+    const candidateKey = description.toLowerCase();
+    const current = candidates.get(candidateKey) ?? {
+      label: description,
+      count: 0,
+      lastDate: "",
+    };
+    current.count += 1;
+    current.lastDate = toDateString(transaction.occurredOn);
+    candidates.set(candidateKey, current);
+  }
+
+  if (candidates.size === 0) return titleCase(key);
+
+  const winner = [...candidates.values()].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    return b.lastDate.localeCompare(a.lastDate);
+  })[0];
+
+  return titleCase(winner.label.toLowerCase());
+}
+
+async function detectRecurring(today: Date): Promise<DetectedItem[]> {
+  const recentCutoff = addDays(today, -180);
+  const [transactions, dismissedRows] = await Promise.all([
+    prisma.transaction.findMany({
+      where: {
+        deletedAt: null,
+        type: { in: ["expense", "fee"] },
+        status: "posted",
+        excludeFromReports: false,
+        occurredOn: { gte: addDays(today, -365), lte: today },
+      },
+      include: { account: true, category: true },
+      orderBy: { occurredOn: "asc" },
+    }),
+    prisma.dismissedRecurringPattern.findMany({
+      where: {
+        OR: [
+          { createdAt: null },
+          { createdAt: { gte: addDays(today, -DISMISSED_EVENT_EXPIRY_DAYS) } },
+        ],
+      },
+    }),
+  ]);
+
+  const groups = new Map<string, TransactionWithRelations[]>();
+  const seen = new Set<string>();
+
+  for (const transaction of transactions) {
+    const key = normaliseDetectedDescription(transaction.description);
+    if (key === "") continue;
+
+    const amount = transaction.amountMinor < 0n ? -transaction.amountMinor : transaction.amountMinor;
+    const dedupe = `${toDateString(transaction.occurredOn)}|${key}|${amount}`;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+
+    const group = groups.get(key) ?? [];
+    group.push(transaction as TransactionWithRelations);
+    groups.set(key, group);
+  }
+
+  const dismissed = new Set(dismissedRows.map((row) => row.pattern));
+
+  const results: DetectedItem[] = [];
+
+  for (const [key, items] of groups) {
+    if (dismissed.has(key)) continue;
+
+    const recent = items.filter((item) => item.occurredOn >= recentCutoff);
+    if (recent.length < 3) continue;
+
+    const dates = recent
+      .map((item) => startOfDay(item.occurredOn))
+      .sort((a, b) => a.getTime() - b.getTime());
+
+    const months = new Set(dates.map((date) => dateKey(date).slice(0, 7)));
+    if (months.size < 3) continue;
+
+    const gaps: number[] = [];
+    for (let index = 1; index < dates.length; index += 1) {
+      gaps.push(Math.round((dates[index].getTime() - dates[index - 1].getTime()) / 86400000));
+    }
+
+    const cadence = inferCadence(gaps);
+    if (!cadence) continue;
+
+    const lastDate = dates[dates.length - 1];
+    if (Math.round((today.getTime() - lastDate.getTime()) / 86400000) > 45) continue;
+
+    const amounts = recent
+      .map((item) => Number(item.amountMinor < 0n ? -item.amountMinor : item.amountMinor))
+      .sort((a, b) => a - b);
+
+    const day = inferDay(recent);
+    const account = chooseAccount(recent);
+    if (!account) continue;
+
+    const last = recent[recent.length - 1];
+    const category = last?.category ?? null;
+
+    results.push({
+      key,
+      name: displayName(recent, key),
+      amountMinor: amounts[Math.floor((amounts.length - 1) / 2)],
+      cadenceLabel: cadenceLabel(cadence),
+      nextDate: toDateString(nextDateForCadence(cadence, day, today, lastDate)),
+      accountId: account.id,
+      accountName: account.name,
+      category: category?.name ?? null,
+      categoryColor: category?.color ?? null,
+      categorySlug: category?.slug ?? null,
+    });
+  }
+
+  results.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
+  return results;
+}
+
+function inferredEventToleranceDays(cadenceLabel: string): number {
+  if (cadenceLabel === "Weekly") return 3;
+  if (cadenceLabel === "Fortnightly") return 5;
+  if (cadenceLabel === "Quarterly") return 20;
+  return 14;
+}
+
+function isDuplicateInferredEvent(
+  item: DetectedItem,
+  amount: bigint,
+  date: Date,
+  events: InternalEvent[],
+): boolean {
+  const magnitude = Math.abs(Number(amount));
+  const toleranceDays = inferredEventToleranceDays(item.cadenceLabel);
+  const merchantWords = normaliseDetectedDescription(item.name)
+    .split(" ")
+    .filter((word) => word.length >= 4 && word !== "payment");
+
+  return events.some((event) => {
+    if (event.accountId !== item.accountId) return false;
+
+    const eventMagnitude = Math.abs(Number(event.amountMinor));
+    if (eventMagnitude < Math.round(magnitude * 0.65)) return false;
+    if (eventMagnitude > Math.round(magnitude * 1.35)) return false;
+
+    const eventDate = startOfDay(fromDateKey(event.date));
+    const days = Math.abs(Math.round((eventDate.getTime() - date.getTime()) / 86400000));
+    if (days > toleranceDays) return false;
+
+    const eventText = normaliseDetectedDescription(event.title);
+    return merchantWords.some((word) => eventText.includes(word));
+  });
+}
+
+async function buildEvents(
+  today: Date,
+  from: Date,
+  to: Date,
+  balances: Map<number, bigint>,
+  accounts: Array<{ id: number; name: string; type: string; isActive: boolean }>,
+): Promise<InternalEvent[]> {
+  const events: InternalEvent[] = [];
+
+  const [occurrences, commitments, incomeOccurrences, cardDetails, detected] = await Promise.all([
+    prisma.recurringOccurrence.findMany({
+      where: {
+        status: "scheduled",
+        dueDate: { gte: from, lte: to },
+        recurringPayment: { isActive: true, deletedAt: null },
+      },
+      include: {
+        recurringPayment: {
+          include: { account: true, transferToAccount: true, category: true },
+        },
+      },
+      orderBy: { dueDate: "asc" },
+    }),
+    prisma.commitment.findMany({
+      where: {
+        status: "unpaid",
+        deletedAt: null,
+        dueDate: { gte: from, lte: to },
+      },
+      include: { account: true, category: true },
+      orderBy: { dueDate: "asc" },
+    }),
+    prisma.incomeOccurrence.findMany({
+      where: {
+        status: "expected",
+        expectedDate: { gte: from, lte: to },
+        incomeSource: { isActive: true },
+      },
+      include: { incomeSource: { include: { account: true, category: true } } },
+      orderBy: { expectedDate: "asc" },
+    }),
+    prisma.creditCardDetail.findMany({
+      where: { nextPaymentDueDate: { not: null } },
+      include: { account: true },
+    }),
+    detectRecurring(today),
+  ]);
+
+  for (const occurrence of occurrences) {
+    const payment = occurrence.recurringPayment;
+    if (!payment.account) continue;
+
+    const beneficiary = metadataBeneficiary(payment.metadata);
+    const isTransfer = payment.transferToAccountId !== null || beneficiary !== null;
+
+    events.push({
+      date: toDateString(occurrence.dueDate),
+      title: payment.name,
+      kind: isTransfer ? "transfer" : "recurring",
+      referenceId: occurrence.id,
+      amountMinor: -(occurrence.amountMinor < 0n ? -occurrence.amountMinor : occurrence.amountMinor),
+      accountId: payment.accountId,
+      accountName: payment.account.name,
+      toAccountId: payment.transferToAccountId,
+      toAccountName: payment.transferToAccount?.name ?? beneficiary,
+      category: payment.category?.name ?? null,
+      categoryColor: payment.category?.color ?? null,
+      categorySlug: payment.category?.slug ?? null,
+      status: "scheduled",
+      confirmed: true,
+    });
+  }
+
+  for (const commitment of commitments) {
+    if (!commitment.account) continue;
+    const amount = commitment.amountMinor < 0n ? -commitment.amountMinor : commitment.amountMinor;
+
+    events.push({
+      date: toDateString(commitment.dueDate),
+      title: commitment.description,
+      kind: commitment.transferToAccountId !== null ? "transfer" : "commitment",
+      referenceId: commitment.id,
+      amountMinor: -amount,
+      accountId: commitment.accountId,
+      accountName: commitment.account.name,
+      toAccountId: commitment.transferToAccountId,
+      toAccountName: null,
+      category: commitment.category?.name ?? null,
+      categoryColor: commitment.category?.color ?? null,
+      categorySlug: commitment.category?.slug ?? null,
+      status: "unpaid",
+      confirmed: true,
+    });
+  }
+
+  for (const occurrence of incomeOccurrences) {
+    const source = occurrence.incomeSource;
+    if (!source || !source.account) continue;
+
+    events.push({
+      date: toDateString(occurrence.expectedDate),
+      title: `${source.name} expected`,
+      kind: "income",
+      referenceId: occurrence.id,
+      amountMinor: occurrence.expectedAmountMinor < 0n
+        ? -occurrence.expectedAmountMinor
+        : occurrence.expectedAmountMinor,
+      accountId: source.accountId,
+      accountName: source.account.name,
+      toAccountId: null,
+      toAccountName: null,
+      category: source.category?.name ?? null,
+      categoryColor: source.category?.color ?? null,
+      categorySlug: source.category?.slug ?? null,
+      status: "expected",
+      confirmed: false,
+    });
+  }
+
+  const defaultPaymentAccount = accounts.find(
+    (account) => account.type === "cheque" && account.isActive,
+  );
+
+  for (const detail of cardDetails) {
+    if (!detail.account || !detail.account.isActive || !detail.nextPaymentDueDate) continue;
+
+    const strategy = detail.paymentStrategy === "statement" || detail.paymentStrategy === "full_balance"
+      ? detail.paymentStrategy
+      : "minimum";
+    const dueDate = startOfDay(detail.nextPaymentDueDate);
+    const paymentAccount =
+      accounts.find(
+        (account) => account.id === detail.paymentAccountId && account.isActive,
+      ) ?? defaultPaymentAccount;
+
+    if (!paymentAccount) continue;
+
+    if (dueDate >= from && dueDate <= to) {
+      const amount = creditCardPaymentAmount(
+        detail,
+        strategy,
+        dateKey(dueDate),
+        balances,
+        events,
+        dateKey(today),
+      );
+
+      if (amount > 0n) {
+        events.push({
+          date: dateKey(dueDate),
+          title: strategy === "full_balance" ? "Credit card payoff" : "Credit card payment due",
+          kind: "credit_card",
+          referenceId: detail.id,
+          amountMinor: -amount,
+          accountId: paymentAccount.id,
+          accountName: paymentAccount.name,
+          toAccountId: detail.accountId,
+          toAccountName: detail.account.name,
+          category: "Credit card",
+          categoryColor: "#a65a4a",
+          categorySlug: "financial.credit_card_payment",
+          status: strategy === "full_balance" ? "planned" : "due",
+          confirmed: strategy === "full_balance",
+          paymentStrategy: strategy,
+        });
+      }
+    }
+
+    const typical = await typicalCreditCardPayment(detail, today);
+    if (typical <= 0) continue;
+
+    let nextDueDate = dueDate;
+    let guard = 0;
+    while (nextDueDate < from && guard < 24) {
+      nextDueDate = nextCreditCardDueDate(detail, nextDueDate);
+      guard += 1;
+    }
+
+    while (nextDueDate <= to && guard < 48) {
+      if (nextDueDate > dueDate && nextDueDate >= from) {
+        // Never project a repayment larger than what the card is expected to owe,
+        // and project nothing at all while it is paid up or in credit.
+        const projectedOutstanding = projectedCardOutstanding(
+          detail.accountId,
+          dateKey(nextDueDate),
+          balances,
+          events,
+          dateKey(today),
+        );
+        const estimate = minBigInt(BigInt(Math.abs(typical)), projectedOutstanding);
+
+        if (estimate > 0n) {
+          events.push({
+            date: dateKey(nextDueDate),
+            title: "Credit card repayment (recent median)",
+            kind: "credit_card",
+            referenceId: `credit-card-estimate:${detail.id}:${dateKey(nextDueDate)}`,
+            amountMinor: -estimate,
+            accountId: paymentAccount.id,
+            accountName: paymentAccount.name,
+            toAccountId: detail.accountId,
+            toAccountName: detail.account.name,
+            category: "Credit card",
+            categoryColor: "#a65a4a",
+            categorySlug: "financial.credit_card_payment",
+            status: "estimated",
+            confirmed: false,
+            paymentStrategy: "median",
+          });
+        }
+      }
+
+      nextDueDate = nextCreditCardDueDate(detail, nextDueDate);
+      guard += 1;
+    }
+  }
+
+  for (const item of detected) {
+    const date = startOfDay(fromDateKey(item.nextDate));
+    if (date < from || date > to) continue;
+
+    const amount = BigInt(-Math.abs(item.amountMinor));
+    if (isDuplicateInferredEvent(item, amount, date, events)) continue;
+
+    events.push({
+      date: item.nextDate,
+      title: item.name,
+      kind: "detected",
+      cadenceLabel: item.cadenceLabel,
+      referenceId: `detected:${item.key}`,
+      patternKey: item.key,
+      amountMinor: amount,
+      accountId: item.accountId,
+      accountName: item.accountName,
+      toAccountId: null,
+      toAccountName: null,
+      category: item.category,
+      categoryColor: item.categoryColor,
+      categorySlug: item.categorySlug,
+      status: "inferred",
+      confirmed: false,
+    });
+  }
+
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  return events;
+}
+
+function mapEvent(event: InternalEvent): ForecastEvent {
+  return {
+    date: event.date,
+    title: event.title,
+    kind: event.kind,
+    reference_id: event.referenceId,
+    amount_minor: toMoney(event.amountMinor),
+    account_id: event.accountId,
+    account_name: event.accountName,
+    to_account_id: event.toAccountId,
+    to_account_name: event.toAccountName,
+    category: event.category,
+    category_color: event.categoryColor,
+    category_slug: event.categorySlug ?? null,
+    status: event.status,
+    confirmed: event.confirmed,
+    cadence_label: event.cadenceLabel,
+    pattern_key: event.patternKey,
+    payment_strategy: event.paymentStrategy,
+  };
+}
+
+export async function resolveForecastRange(searchParams: URLSearchParams): Promise<{ from: Date; to: Date }> {
+  const now = startOfDay(new Date());
+  const fromParam = searchParams.get("from");
+  const toParam = searchParams.get("to");
+  let from = fromParam && /^\d{4}-\d{2}-\d{2}/.test(fromParam)
+    ? startOfDay(fromDateKey(fromParam.slice(0, 10)))
+    : now;
+  let to = toParam && /^\d{4}-\d{2}-\d{2}/.test(toParam)
+    ? startOfDay(fromDateKey(toParam.slice(0, 10)))
+    : addDays(from, 30);
+
+  const settings = await prisma.setting.findFirst();
+  const payday = nextPaydayDetails(to, settings?.paydayDay ?? 25).nominalDate;
+
+  if (payday > to) to = payday;
+  if (to < from) [from, to] = [to, from];
+
+  return { from, to };
+}
+
+export async function buildForecast(
+  fromInput: Date,
+  toInput: Date,
+  asOf: Date = new Date(),
+): Promise<ForecastData> {
+  let from = startOfDay(fromInput);
+  let to = startOfDay(toInput);
+
+  if (to < from) [from, to] = [to, from];
+  if (Math.round((to.getTime() - from.getTime()) / 86400000) > 400) {
+    to = addDays(from, 400);
+  }
+
+  const asOfDay = startOfDay(asOf);
+  const asOfKey = dateKey(asOfDay);
+  const settingsPromise = prisma.setting.findFirst();
+  const accountsPromise = prisma.account.findMany({
+    where: { isActive: true, deletedAt: null },
+    orderBy: { sortOrder: "asc" },
+  });
+  await materialiseSchedules(addDays(to, 1));
+  await settleReceivedIncome(asOfDay);
+  const [settings, accounts] = await Promise.all([settingsPromise, accountsPromise]);
+
+  const balances = new Map<number, bigint>();
+  for (const account of accounts) {
+    balances.set(account.id, account.openingBalanceMinor);
+  }
+
+  if (accounts.length > 0) {
+    const accountIds = accounts.map((account) => account.id);
+    const sums = await prisma.transaction.groupBy({
+      by: ["accountId"],
+      where: {
+        deletedAt: null,
+        accountId: { in: accountIds },
+        status: "posted",
+        occurredOn: { lte: asOfDay },
+      },
+      _sum: { amountMinor: true },
+    });
+    for (const row of sums) {
+      balances.set(row.accountId, (balances.get(row.accountId) ?? 0n) + (row._sum.amountMinor ?? 0n));
+    }
+  }
+
+  const chequeIds = accounts.filter((account) => account.type === "cheque").map((account) => account.id);
+  const cashIds = accounts
+    .filter((account) => account.type === "cheque" || account.type === "cash")
+    .map((account) => account.id);
+  const liquidIds = accounts
+    .filter(
+      (account) =>
+        (account.type === "cheque" || account.type === "cash" || account.type === "savings")
+        && !account.isReserved,
+    )
+    .map((account) => account.id);
+
+  const startingMain = sumBalances(balances, chequeIds);
+  const events = await buildEvents(asOfDay, from, to, balances, accounts);
+
+  // Only days after today are replayed onto balances: what has already happened is
+  // in the balance the account reports.
+  const eventsByDate = new Map<string, InternalEvent[]>();
+  for (const event of events) {
+    if (event.date <= asOfKey) continue;
+    const group = eventsByDate.get(event.date) ?? [];
+    group.push(event);
+    eventsByDate.set(event.date, group);
+  }
+
+  /**
+   * What the window commits to, counted over the whole of it.
+   *
+   * These totals used to be added up inside the day loop below, which replays only
+   * the days still to come. For the cash flow page the window starts today so it made
+   * no difference, but the budget asks for a whole month, and by the end of one the
+   * figure had quietly shrunk to whatever was left after today — a budget's reserved
+   * amount falling towards zero as the month went on, however much was still owed.
+   */
+  let committedOutflows = 0n;
+  let inferredOutflows = 0n;
+
+  for (const event of events) {
+    if (event.amountMinor >= 0n) continue;
+    if (event.kind === "income" || event.kind === "credit_card") continue;
+    const magnitude = -event.amountMinor;
+    if (event.kind === "detected") inferredOutflows += magnitude;
+    committedOutflows += magnitude;
+  }
+
+  const daily: ForecastDay[] = [];
+  let projectedInflows = 0n;
+  let projectedOutflows = 0n;
+  let expectedIncome = 0n;
+  let minimum: bigint | null = null;
+  let minimumDate: string | null = null;
+  let shortfall: { date: string; balance_minor: number } | null = null;
+
+  for (let cursor = from; cursor <= to; cursor = addDays(cursor, 1)) {
+    const day = dateKey(cursor);
+    const dayEvents = eventsByDate.get(day) ?? [];
+    let inflow = 0n;
+    let outflow = 0n;
+
+    for (const event of dayEvents) {
+      if (event.accountId !== null) {
+        balances.set(event.accountId, (balances.get(event.accountId) ?? 0n) + event.amountMinor);
+      }
+      if (event.toAccountId !== null) {
+        balances.set(
+          event.toAccountId,
+          (balances.get(event.toAccountId) ?? 0n) + (event.amountMinor < 0n ? -event.amountMinor : event.amountMinor),
+        );
+      }
+
+      if (event.accountId !== null && chequeIds.includes(event.accountId)) {
+        if (event.amountMinor > 0n) {
+          inflow += event.amountMinor;
+          if (event.kind === "income") {
+            expectedIncome += event.amountMinor;
+          } else {
+            projectedInflows += event.amountMinor;
+          }
+        } else {
+          outflow += -event.amountMinor;
+          projectedOutflows += -event.amountMinor;
+        }
+      }
+
+    }
+
+    const main = sumBalances(balances, chequeIds);
+    const cash = sumBalances(balances, cashIds);
+    const liquid = sumBalances(balances, liquidIds);
+
+    if (minimum === null || main < minimum) {
+      minimum = main;
+      minimumDate = day;
+    }
+
+    if (shortfall === null && main < 0n) {
+      shortfall = { date: day, balance_minor: toMoney(main) };
+    }
+
+    daily.push({
+      date: day,
+      label: dayLabel(cursor),
+      main_balance_minor: toMoney(main),
+      cash_balance_minor: toMoney(cash),
+      liquid_balance_minor: toMoney(liquid),
+      inflow_minor: toMoney(inflow),
+      outflow_minor: toMoney(outflow),
+      events_count: dayEvents.length,
+    });
+  }
+
+  const alerts: DashboardAlert[] = [];
+
+  if (minimum !== null && minimum < 0n) {
+    alerts.push({
+      type: "low_balance",
+      severity: "danger",
+      date: minimumDate ?? dateKey(from),
+      message: `Projected shortfall of ${moneyMessage(minimum)} in your main account.`,
+    });
+  }
+
+  return {
+    from: dateKey(from),
+    to: dateKey(to),
+    currency: settings?.currency ?? "ZAR",
+    starting_main_minor: toMoney(startingMain),
+    ending_main_minor: daily.length === 0 ? null : daily[daily.length - 1].main_balance_minor,
+    minimum_main_minor: minimum === null ? null : toMoney(minimum),
+    minimum_date: minimumDate,
+    projected_inflows_minor: toMoney(projectedInflows),
+    projected_outflows_minor: toMoney(projectedOutflows),
+    committed_outflows_minor: toMoney(committedOutflows),
+    inferred_outflows_minor: toMoney(inferredOutflows),
+    expected_income_minor: toMoney(expectedIncome),
+    shortfall,
+    alerts,
+    daily,
+    events: events.map(mapEvent),
+  };
+}
+
+/** One thing we expected to go out: a forecast event, or an obligation already marked paid. */
+interface ExpectedOutflow {
+  date: string;
+  title: string;
+  kind: string;
+  referenceId: string;
+  forecastMinor: number;
+  accountId: number | null;
+  accountName: string | null;
+  /** The transaction an obligation points at, when it has one. */
+  linkedTransactionId: number | null;
+  /** True when this came from an obligation that is already marked paid. */
+  settled: boolean;
+}
+
+function obligationWords(value: string): string[] {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter((word) => word.length >= 4);
+}
+
+/** Do an obligation's name and a bank line plausibly describe the same payment? */
+function describesSameObligation(title: string, description: string): boolean {
+  const words = obligationWords(title);
+  if (words.length === 0) return false;
+  const haystack = description.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+  return words.some((word) => haystack.includes(word));
+}
+
+export async function buildReconciliation(fromInput: Date, toInput: Date): Promise<ReconciliationData> {
+  let from = startOfDay(fromInput);
+  let to = startOfDay(toInput);
+  const today = startOfDay(new Date());
+
+  if (to < from) [from, to] = [to, from];
+
+  const forecast = await buildForecast(from, to);
+
+  const [actualRows, settledOccurrences, settledCommitments] = await Promise.all([
+    prisma.transaction.findMany({
+      where: {
+        deletedAt: null,
+        occurredOn: { gte: from, lte: to },
+        type: { in: ["expense", "fee", "transfer"] },
+        direction: "debit",
+        status: "posted",
+        excludeFromReports: false,
+      },
+      include: { account: true, category: true },
+      orderBy: { occurredOn: "asc" },
+    }),
+    // Obligations already marked paid drop out of the forecast, so without these the
+    // transactions behind them look like spending nobody planned for.
+    prisma.recurringOccurrence.findMany({
+      where: {
+        status: "paid",
+        dueDate: { gte: from, lte: to },
+        recurringPayment: { deletedAt: null },
+      },
+      include: { recurringPayment: { include: { account: true } } },
+      orderBy: { dueDate: "asc" },
+    }),
+    prisma.commitment.findMany({
+      where: {
+        status: "paid",
+        deletedAt: null,
+        dueDate: { gte: from, lte: to },
+      },
+      include: { account: true },
+      orderBy: { dueDate: "asc" },
+    }),
+  ]);
+
+  const forecastOutflows: ExpectedOutflow[] = forecast.events
+    .filter((event) => event.amount_minor < 0)
+    .map((event) => ({
+      date: event.date,
+      title: event.title,
+      kind: event.kind,
+      referenceId: String(event.reference_id),
+      forecastMinor: Math.abs(event.amount_minor),
+      accountId: event.account_id,
+      accountName: event.account_name ?? null,
+      linkedTransactionId: null,
+      settled: false,
+    }));
+
+  for (const occurrence of settledOccurrences) {
+    const amount = occurrence.amountMinor < 0n ? -occurrence.amountMinor : occurrence.amountMinor;
+    forecastOutflows.push({
+      date: dateKey(occurrence.dueDate),
+      title: occurrence.recurringPayment.name,
+      kind: occurrence.recurringPayment.transferToAccountId !== null ? "transfer" : "recurring",
+      referenceId: `occurrence:${occurrence.id}`,
+      forecastMinor: Number(amount),
+      accountId: occurrence.recurringPayment.accountId,
+      accountName: occurrence.recurringPayment.account?.name ?? null,
+      linkedTransactionId: occurrence.transactionId,
+      settled: true,
+    });
+  }
+
+  for (const commitment of settledCommitments) {
+    const amount = commitment.amountMinor < 0n ? -commitment.amountMinor : commitment.amountMinor;
+    forecastOutflows.push({
+      date: dateKey(commitment.dueDate),
+      title: commitment.description,
+      kind: commitment.transferToAccountId !== null ? "transfer" : "commitment",
+      referenceId: `commitment:${commitment.id}`,
+      forecastMinor: Number(amount),
+      accountId: commitment.accountId,
+      accountName: commitment.account?.name ?? null,
+      linkedTransactionId: commitment.transactionId,
+      settled: true,
+    });
+  }
+
+  forecastOutflows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+
+  const actuals = new Map(actualRows.map((row) => [row.id, row]));
+  const items: ReconciliationItem[] = [];
+
+  // An obligation that names its transaction is matched outright: no guessing by
+  // date and amount, and the transaction can never be reported as unexpected.
+  const linkedPairs = new Map<string, (typeof actualRows)[number]>();
+  for (const expected of forecastOutflows) {
+    if (expected.linkedTransactionId === null) continue;
+    const linked = actuals.get(expected.linkedTransactionId);
+    if (!linked) continue;
+    linkedPairs.set(expected.referenceId, linked);
+    actuals.delete(linked.id);
+  }
+
+  for (const event of forecastOutflows) {
+    const forecastMinor = event.forecastMinor;
+    const eventDate = startOfDay(fromDateKey(event.date));
+    const linked = linkedPairs.get(event.referenceId) ?? null;
+
+    let match: (typeof actualRows)[number] | null = linked;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    if (match === null) {
+      // Something marked paid by hand did happen, so search a wider window for it
+      // rather than leaving its transaction to be reported as unexpected.
+      const dayWindow = event.settled ? 14 : 7;
+      const lowerBound = event.settled ? 0.4 : 0.65;
+      const upperBound = event.settled ? 1.6 : 1.35;
+
+      for (const transaction of actuals.values()) {
+        const days = Math.abs(
+          Math.round((transaction.occurredOn.getTime() - eventDate.getTime()) / 86400000),
+        );
+        if (days > dayWindow) continue;
+
+        const actualMinor = Math.abs(Number(transaction.amountMinor));
+        if (actualMinor < Math.round(forecastMinor * lowerBound)) continue;
+        if (actualMinor > Math.round(forecastMinor * upperBound)) continue;
+
+        const score =
+          days * 100000
+          + Math.abs(actualMinor - forecastMinor)
+          + (event.accountId !== null && event.accountId !== transaction.accountId ? 500000 : 0)
+          - (describesSameObligation(event.title, transaction.description) ? 400000 : 0);
+
+        if (score < bestScore) {
+          bestScore = score;
+          match = transaction;
+        }
+      }
+
+      if (match) actuals.delete(match.id);
+    }
+
+    const actualMinor = match ? Math.abs(Number(match.amountMinor)) : null;
+    const varianceMinor = match && actualMinor !== null ? actualMinor - forecastMinor : null;
+    const outlier = varianceMinor !== null
+      && Math.abs(varianceMinor) > Math.max(5000, Math.round(forecastMinor * 0.25));
+    const isPending = match === null && (event.kind === "detected" || eventDate >= today);
+    const status: ReconciliationItem["status"] = match
+      ? "matched"
+      : event.settled
+        ? "settled"
+        : isPending
+          ? "pending"
+          : "missed";
+
+    items.push({
+      date: event.date,
+      label: event.title,
+      kind: event.kind,
+      reference_id: event.referenceId,
+      forecast_minor: forecastMinor,
+      actual_minor: actualMinor,
+      variance_minor: varianceMinor,
+      status,
+      outlier,
+      account_name: event.accountName,
+      actual_description: match?.description ?? null,
+    });
+  }
+
+  for (const transaction of actuals.values()) {
+    // Settling a card or a bond is money moving between your own accounts, and the
+    // forecast drops the event once there is nothing left to pay — so without this the
+    // payment you just made comes back as spending nobody planned for.
+    const isOwnTransfer = transaction.category !== null
+      && transferCategorySlugs.has(transaction.category.slug);
+
+    items.push({
+      date: dateKey(transaction.occurredOn),
+      label: transaction.description,
+      kind: transaction.type,
+      reference_id: `transaction:${transaction.id}`,
+      forecast_minor: null,
+      actual_minor: Math.abs(Number(transaction.amountMinor)),
+      variance_minor: null,
+      status: isOwnTransfer ? "settled" : "unexpected",
+      outlier: false,
+      account_name: transaction.account?.name ?? null,
+      actual_description: transaction.description,
+    });
+  }
+
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
+
+  const matched = items.filter((item) => item.status === "matched");
+  const positiveVariances = matched
+    .map((item) => item.variance_minor ?? 0)
+    .filter((variance) => variance > 0);
+
+  const forecastTotal = forecastOutflows.reduce((total, event) => total + event.forecastMinor, 0);
+  const actualTotal = items.reduce((total, item) => total + (item.actual_minor ?? 0), 0);
+
+  return {
+    from: dateKey(from),
+    to: dateKey(to),
+    currency: forecast.currency,
+    summary: {
+      forecast_events: forecastOutflows.length,
+      matched_events: matched.length,
+      pending_events: items.filter((item) => item.status === "pending").length,
+      missed_events: items.filter((item) => item.status === "missed").length,
+      settled_events: items.filter((item) => item.status === "settled").length,
+      unexpected_events: items.filter((item) => item.status === "unexpected").length,
+      outliers: items.filter((item) => item.outlier).length,
+      forecast_outflow_minor: forecastTotal,
+      actual_outflow_minor: actualTotal,
+      variance_minor: actualTotal - forecastTotal,
+      variable_spend_buffer_minor: medianMinor(positiveVariances),
+    },
+    items,
+  };
+}

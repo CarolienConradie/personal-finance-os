@@ -1,0 +1,126 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --color-canvas: #f3f0e9;
+  --color-surface: #fffdf8;
+  --color-surface-muted: #f8f5ee;
+  --color-ink: #111a16;
+  --color-ink-muted: #657169;
+  --color-line: #e3ddd0;
+
+  --color-forest: #0d2a20;
+  --color-forest-soft: #153b2d;
+  --color-emerald: #1f6f4a;
+  --color-emerald-bright: #2f8a5f;
+  --color-sage: #8fae91;
+  --color-ochre: #c08a3e;
+  --color-terracotta: #a65a4a;
+  --color-slate: #5a6b7a;
+  --color-plum: #6b5b95;
+
+  --radius-panel: 1.5rem;
+  --shadow-panel: 0 1px 0 rgb(16 22 19 / 0.03), 0 24px 60px -36px rgb(16 22 19 / 0.35);
+  --shadow-lift: 0 2px 0 rgb(16 22 19 / 0.03), 0 18px 40px -26px rgb(16 22 19 / 0.4);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100svh;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  ::selection {
+    background: #cfe4d6;
+    color: #111a16;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-emerald-bright);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #cfc8b9;
+    border: 3px solid var(--color-canvas);
+    border-radius: 9999px;
+  }
+}
+
+@layer components {
+  .font-display {
+    font-weight: 500;
+    letter-spacing: -0.035em;
+  }
+
+  .subtle-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .subtle-scroll:hover {
+    scrollbar-color: color-mix(in srgb, var(--color-line) 65%, transparent) transparent;
+  }
+
+  .subtle-scroll::-webkit-scrollbar {
+    width: 1px;
+    height: 1px;
+  }
+
+  .subtle-scroll::-webkit-scrollbar-thumb {
+    background: transparent;
+    border: 0;
+    border-radius: 9999px;
+  }
+
+  .subtle-scroll:hover::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--color-line) 65%, transparent);
+  }
+
+  .subtle-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+@utility text-balance {
+  text-wrap: balance;
+}

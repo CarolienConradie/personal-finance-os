@@ -1,0 +1,47 @@
+# Root ignores for personal-finance-os
+# Personal financial data and secrets stay out of the repository.
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+auth.json
+
+# --- Personal financial data: never commit ---
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Raw statement/export formats, wherever they land
+*.ofx
+*.qfx
+*.qif
+*.csv
+!**/fixtures/**/*.csv
+
+# --- Dependencies and build output ---
+node_modules/
+dist/
+dist-ssr/
+
+# --- Caches and logs ---
+*.log
+*.local
+.turbo/
+
+# --- Editors and OS ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.zed/
+.nova/
+.vercel
+.claude/

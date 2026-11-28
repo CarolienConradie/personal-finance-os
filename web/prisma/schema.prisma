@@ -1,0 +1,608 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id              Int       @id @default(autoincrement())
+  name            String
+  email           String    @unique
+  emailVerifiedAt DateTime? @map("email_verified_at")
+  password        String
+  createdAt       DateTime? @map("created_at")
+  updatedAt       DateTime? @updatedAt @map("updated_at")
+  sessions        Session[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id
+  userId    Int      @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("app_sessions")
+}
+
+model Setting {
+  id                      Int       @id @default(autoincrement())
+  currency                String    @default("ZAR")
+  locale                  String    @default("en_ZA")
+  timezone                String    @default("Africa/Johannesburg")
+  financialYearStartMonth Int       @default(3) @map("financial_year_start_month")
+  taxYearStartMonth       Int       @default(3) @map("tax_year_start_month")
+  paydayDay               Int       @default(25) @map("payday_day")
+  weekStartsOn            Int       @default(1) @map("week_starts_on")
+  savingsGoalMinor        BigInt?   @map("savings_goal_minor")
+  demoMode                Boolean   @default(false) @map("demo_mode")
+  onboardingCompleted     Boolean   @default(false) @map("onboarding_completed")
+  notificationPreferences Json?     @map("notification_preferences")
+  createdAt               DateTime? @map("created_at")
+  updatedAt               DateTime? @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+model Account {
+  id                    Int                  @id @default(autoincrement())
+  name                  String
+  type                  String
+  subtype               String?
+  institution           String?
+  accountNumberLast4    String?              @map("account_number_last4")
+  currency              String               @default("ZAR")
+  openingBalanceMinor   BigInt               @default(0) @map("opening_balance_minor")
+  availableBalanceMinor BigInt?              @map("available_balance_minor")
+  openingDate           DateTime?            @map("opening_date")
+  isActive              Boolean              @default(true) @map("is_active")
+  includeInNetWorth     Boolean              @default(true) @map("include_in_net_worth")
+  isReserved            Boolean              @default(false) @map("is_reserved")
+  sortOrder             Int                  @default(0) @map("sort_order")
+  notes                 String?
+  metadata              Json?
+  createdAt             DateTime?            @map("created_at")
+  updatedAt             DateTime?            @updatedAt @map("updated_at")
+  deletedAt             DateTime?            @map("deleted_at")
+  savingsDetails        SavingsDetail[]
+  creditCardDetails     CreditCardDetail[]   @relation("CreditCardAccount")
+  paymentCreditCards    CreditCardDetail[]   @relation("CreditCardPaymentAccount")
+  transactions          Transaction[]
+  transfersFrom         Transfer[]           @relation("TransferFromAccount")
+  transfersTo           Transfer[]           @relation("TransferToAccount")
+  goals                 Goal[]
+  balanceSnapshots      BalanceSnapshot[]
+  incomeSources         IncomeSource[]
+  categorizationRules   CategorizationRule[]
+  recurringPayments     RecurringPayment[]   @relation("RecurringPaymentAccount")
+  recurringTransfers    RecurringPayment[]   @relation("RecurringPaymentTransferToAccount")
+  commitments           Commitment[]         @relation("CommitmentAccount")
+  commitmentTransfers   Commitment[]         @relation("CommitmentTransferToAccount")
+  importBatches         ImportBatch[]
+
+  @@index([type])
+  @@map("accounts")
+}
+
+model SavingsDetail {
+  id                      Int       @id @default(autoincrement())
+  accountId               Int       @unique @map("account_id")
+  productType             String    @map("product_type")
+  interestRateBps         Int?      @map("interest_rate_bps")
+  noticeDays              Int?      @map("notice_days")
+  maturityDate            DateTime? @map("maturity_date")
+  contributionTargetMinor BigInt?   @map("contribution_target_minor")
+  notes                   String?
+  metadata                Json?
+  createdAt               DateTime? @map("created_at")
+  updatedAt               DateTime? @updatedAt @map("updated_at")
+  account                 Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@map("savings_details")
+}
+
+model TaxYearRule {
+  id                     Int       @id @default(autoincrement())
+  label                  String
+  startsOn               DateTime  @map("starts_on")
+  endsOn                 DateTime  @map("ends_on")
+  currency               String    @default("ZAR")
+  tfsaAnnualLimitMinor   BigInt    @map("tfsa_annual_limit_minor")
+  tfsaLifetimeLimitMinor BigInt    @map("tfsa_lifetime_limit_minor")
+  metadata               Json?
+  createdAt              DateTime? @map("created_at")
+  updatedAt              DateTime? @updatedAt @map("updated_at")
+
+  @@index([startsOn, endsOn])
+  @@map("tax_year_rules")
+}
+
+model CreditCardDetail {
+  id                    Int       @id @default(autoincrement())
+  accountId             Int       @unique @map("account_id")
+  creditLimitMinor      BigInt    @map("credit_limit_minor")
+  statementBalanceMinor BigInt    @default(0) @map("statement_balance_minor")
+  minimumPaymentMinor   BigInt    @default(0) @map("minimum_payment_minor")
+  statementDay          Int?      @map("statement_day")
+  paymentDueDay         Int?      @map("payment_due_day")
+  nextStatementDate     DateTime? @map("next_statement_date")
+  nextPaymentDueDate    DateTime? @map("next_payment_due_date")
+  interestRateBps       Int?      @map("interest_rate_bps")
+  paymentStrategy       String    @default("minimum") @map("payment_strategy")
+  paymentAccountId      Int?      @map("payment_account_id")
+  notes                 String?
+  createdAt             DateTime? @map("created_at")
+  updatedAt             DateTime? @updatedAt @map("updated_at")
+  account               Account   @relation("CreditCardAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  paymentAccount        Account?  @relation("CreditCardPaymentAccount", fields: [paymentAccountId], references: [id], onDelete: SetNull)
+
+  @@map("credit_card_details")
+}
+
+model Category {
+  id                  Int                  @id @default(autoincrement())
+  parentId            Int?                 @map("parent_id")
+  name                String
+  slug                String               @unique
+  type                String
+  icon                String?
+  color               String?
+  isSystem            Boolean              @default(false) @map("is_system")
+  isActive            Boolean              @default(true) @map("is_active")
+  sortOrder           Int                  @default(0) @map("sort_order")
+  notes               String?
+  createdAt           DateTime?            @map("created_at")
+  updatedAt           DateTime?            @updatedAt @map("updated_at")
+  parent              Category?            @relation("CategoryToParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children            Category[]           @relation("CategoryToParent")
+  transactions        Transaction[]
+  budgetLines         BudgetLine[]
+  incomeSources       IncomeSource[]
+  recurringPayments   RecurringPayment[]
+  commitments         Commitment[]
+  goals               Goal[]
+  categorizationRules CategorizationRule[]
+
+  @@index([type])
+  @@map("categories")
+}
+
+model Transfer {
+  id            Int           @id @default(autoincrement())
+  fromAccountId Int           @map("from_account_id")
+  toAccountId   Int           @map("to_account_id")
+  amountMinor   BigInt        @map("amount_minor")
+  currency      String        @default("ZAR")
+  occurredOn    DateTime      @map("occurred_on")
+  description   String?
+  status        String        @default("posted")
+  notes         String?
+  createdAt     DateTime?     @map("created_at")
+  updatedAt     DateTime?     @updatedAt @map("updated_at")
+  fromAccount   Account       @relation("TransferFromAccount", fields: [fromAccountId], references: [id])
+  toAccount     Account       @relation("TransferToAccount", fields: [toAccountId], references: [id])
+  transactions  Transaction[]
+
+  @@index([occurredOn])
+  @@map("transfers")
+}
+
+model ImportBatch {
+  id                 Int           @id @default(autoincrement())
+  accountId          Int?          @map("account_id")
+  originalFilename   String        @map("original_filename")
+  storedPath         String        @map("stored_path")
+  mimeType           String?       @map("mime_type")
+  sizeBytes          BigInt        @default(0) @map("size_bytes")
+  format             String
+  parser             String?
+  status             String        @default("uploaded")
+  statementFrom      DateTime?     @map("statement_from")
+  statementTo        DateTime?     @map("statement_to")
+  rowsTotal          Int           @default(0) @map("rows_total")
+  rowsImported       Int           @default(0) @map("rows_imported")
+  duplicatesDetected Int           @default(0) @map("duplicates_detected")
+  errorCount         Int           @default(0) @map("error_count")
+  errors             Json?
+  metadata           Json?
+  importedAt         DateTime?     @map("imported_at")
+  createdAt          DateTime?     @map("created_at")
+  updatedAt          DateTime?     @updatedAt @map("updated_at")
+  account            Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  rows               ImportRow[]
+  transactions       Transaction[]
+
+  @@index([status])
+  @@map("import_batches")
+}
+
+model ImportRow {
+  id                 Int          @id @default(autoincrement())
+  importBatchId      Int          @map("import_batch_id")
+  rowNumber          Int          @map("row_number")
+  rawData            Json         @map("raw_data")
+  parsedDate         DateTime?    @map("parsed_date")
+  parsedDescription  String?      @map("parsed_description")
+  parsedAmountMinor  BigInt?      @map("parsed_amount_minor")
+  parsedBalanceMinor BigInt?      @map("parsed_balance_minor")
+  parsedReference    String?      @map("parsed_reference")
+  status             String       @default("pending")
+  transactionId      Int?         @map("transaction_id")
+  error              String?
+  createdAt          DateTime?    @map("created_at")
+  updatedAt          DateTime?    @updatedAt @map("updated_at")
+  batch              ImportBatch  @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+  transaction        Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([importBatchId, rowNumber])
+  @@index([status])
+  @@map("import_rows")
+}
+
+model Transaction {
+  id                   Int                   @id @default(autoincrement())
+  accountId            Int                   @map("account_id")
+  transferId           Int?                  @map("transfer_id")
+  categoryId           Int?                  @map("category_id")
+  importBatchId        Int?                  @map("import_batch_id")
+  occurredOn           DateTime              @map("occurred_on")
+  postedAt             DateTime?             @map("posted_at")
+  description          String
+  originalDescription  String?               @map("original_description")
+  reference            String?
+  amountMinor          BigInt                @map("amount_minor")
+  currency             String                @default("ZAR")
+  direction            String
+  type                 String
+  status               String                @default("posted")
+  source               String                @default("manual")
+  externalId           String?               @map("external_id")
+  balanceAfterMinor    BigInt?               @map("balance_after_minor")
+  dedupeHash           String?               @map("dedupe_hash")
+  isReconciled         Boolean               @default(false) @map("is_reconciled")
+  reconciledAt         DateTime?             @map("reconciled_at")
+  excludeFromReports   Boolean               @default(false) @map("exclude_from_reports")
+  excludeFromBudget    Boolean               @default(false) @map("exclude_from_budget")
+  notes                String?
+  metadata             Json?
+  createdAt            DateTime?             @map("created_at")
+  updatedAt            DateTime?             @updatedAt @map("updated_at")
+  deletedAt            DateTime?             @map("deleted_at")
+  account              Account               @relation(fields: [accountId], references: [id])
+  transfer             Transfer?             @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  category             Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  importBatch          ImportBatch?          @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+  importRows           ImportRow[]
+  incomeOccurrences    IncomeOccurrence[]
+  recurringOccurrences RecurringOccurrence[]
+  commitments          Commitment[]
+
+  @@unique([accountId, externalId])
+  @@index([occurredOn])
+  @@index([type])
+  @@index([accountId, occurredOn])
+  @@index([categoryId, occurredOn])
+  @@index([type, occurredOn])
+  @@index([accountId, dedupeHash])
+  @@index([excludeFromBudget])
+  @@map("transactions")
+}
+
+model CategorizationRule {
+  id         Int       @id @default(autoincrement())
+  name       String
+  pattern    String
+  matchType  String    @default("contains") @map("match_type")
+  categoryId Int       @map("category_id")
+  accountId  Int?      @map("account_id")
+  priority   Int       @default(0)
+  isActive   Boolean   @default(true) @map("is_active")
+  timesUsed  Int       @default(0) @map("times_used")
+  createdAt  DateTime? @map("created_at")
+  updatedAt  DateTime? @updatedAt @map("updated_at")
+  category   Category  @relation(fields: [categoryId], references: [id])
+  account    Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@map("categorization_rules")
+}
+
+model IncomeSource {
+  id               Int                @id @default(autoincrement())
+  name             String
+  kind             String             @default("salary")
+  grossAmountMinor BigInt?            @map("gross_amount_minor")
+  netAmountMinor   BigInt             @map("net_amount_minor")
+  currency         String             @default("ZAR")
+  frequency        String             @default("monthly")
+  expectedDay      Int?               @map("expected_day")
+  nextExpectedDate DateTime?          @map("next_expected_date")
+  startDate        DateTime?          @map("start_date")
+  endDate          DateTime?          @map("end_date")
+  accountId        Int?               @map("account_id")
+  categoryId       Int?               @map("category_id")
+  isActive         Boolean            @default(true) @map("is_active")
+  notes            String?
+  metadata         Json?
+  createdAt        DateTime?          @map("created_at")
+  updatedAt        DateTime?          @updatedAt @map("updated_at")
+  account          Account?           @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  category         Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  occurrences      IncomeOccurrence[]
+  payslips         Payslip[]
+
+  @@map("income_sources")
+}
+
+model IncomeOccurrence {
+  id                  Int          @id @default(autoincrement())
+  incomeSourceId      Int          @map("income_source_id")
+  expectedDate        DateTime     @map("expected_date")
+  expectedAmountMinor BigInt       @map("expected_amount_minor")
+  actualDate          DateTime?    @map("actual_date")
+  actualAmountMinor   BigInt?      @map("actual_amount_minor")
+  status              String       @default("expected")
+  transactionId       Int?         @map("transaction_id")
+  notes               String?
+  createdAt           DateTime?    @map("created_at")
+  updatedAt           DateTime?    @updatedAt @map("updated_at")
+  incomeSource        IncomeSource @relation(fields: [incomeSourceId], references: [id], onDelete: Cascade)
+  transaction         Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([incomeSourceId, expectedDate])
+  @@index([status])
+  @@map("income_occurrences")
+}
+
+model RecurringPayment {
+  id                  Int                   @id @default(autoincrement())
+  name                String
+  kind                String                @default("debit_order")
+  categoryId          Int?                  @map("category_id")
+  accountId           Int                   @map("account_id")
+  transferToAccountId Int?                  @map("transfer_to_account_id")
+  amountMinor         BigInt                @map("amount_minor")
+  currency            String                @default("ZAR")
+  frequency           String                @default("monthly")
+  intervalCount       Int                   @default(1) @map("interval_count")
+  intervalDays        Int?                  @map("interval_days")
+  dayOfMonth          Int?                  @map("day_of_month")
+  weekday             Int?
+  startDate           DateTime              @map("start_date")
+  endDate             DateTime?             @map("end_date")
+  nextDueDate         DateTime              @map("next_due_date")
+  isActive            Boolean               @default(true) @map("is_active")
+  notes               String?
+  metadata            Json?
+  createdAt           DateTime?             @map("created_at")
+  updatedAt           DateTime?             @updatedAt @map("updated_at")
+  deletedAt           DateTime?             @map("deleted_at")
+  category            Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  account             Account               @relation("RecurringPaymentAccount", fields: [accountId], references: [id])
+  transferToAccount   Account?              @relation("RecurringPaymentTransferToAccount", fields: [transferToAccountId], references: [id], onDelete: SetNull)
+  occurrences         RecurringOccurrence[]
+
+  @@index([isActive, nextDueDate])
+  @@map("recurring_payments")
+}
+
+model RecurringOccurrence {
+  id                 Int              @id @default(autoincrement())
+  recurringPaymentId Int              @map("recurring_payment_id")
+  dueDate            DateTime         @map("due_date")
+  amountMinor        BigInt           @map("amount_minor")
+  status             String           @default("scheduled")
+  paidAt             DateTime?        @map("paid_at")
+  transactionId      Int?             @map("transaction_id")
+  notes              String?
+  metadata           Json?
+  createdAt          DateTime?        @map("created_at")
+  updatedAt          DateTime?        @updatedAt @map("updated_at")
+  recurringPayment   RecurringPayment @relation(fields: [recurringPaymentId], references: [id], onDelete: Cascade)
+  transaction        Transaction?     @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([recurringPaymentId, dueDate])
+  @@index([status])
+  @@index([status, dueDate])
+  @@map("recurring_occurrences")
+}
+
+model Commitment {
+  id                  Int          @id @default(autoincrement())
+  description         String
+  categoryId          Int?         @map("category_id")
+  accountId           Int?         @map("account_id")
+  transferToAccountId Int?         @map("transfer_to_account_id")
+  amountMinor         BigInt       @map("amount_minor")
+  currency            String       @default("ZAR")
+  dueDate             DateTime     @map("due_date")
+  status              String       @default("unpaid")
+  recurrence          String?
+  reminderDaysBefore  Int          @default(3) @map("reminder_days_before")
+  paidAt              DateTime?    @map("paid_at")
+  transactionId       Int?         @map("transaction_id")
+  notes               String?
+  metadata            Json?
+  createdAt           DateTime?    @map("created_at")
+  updatedAt           DateTime?    @updatedAt @map("updated_at")
+  deletedAt           DateTime?    @map("deleted_at")
+  category            Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  account             Account?     @relation("CommitmentAccount", fields: [accountId], references: [id], onDelete: SetNull)
+  transferToAccount   Account?     @relation("CommitmentTransferToAccount", fields: [transferToAccountId], references: [id], onDelete: SetNull)
+  transaction         Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([dueDate])
+  @@index([status])
+  @@map("commitments")
+}
+
+model Budget {
+  id          Int          @id @default(autoincrement())
+  periodStart DateTime     @unique @map("period_start")
+  periodEnd   DateTime     @map("period_end")
+  name        String
+  isActive    Boolean      @default(true) @map("is_active")
+  notes       String?
+  createdAt   DateTime?    @map("created_at")
+  updatedAt   DateTime?    @updatedAt @map("updated_at")
+  lines       BudgetLine[]
+
+  @@map("budgets")
+}
+
+model BudgetLine {
+  id              Int       @id @default(autoincrement())
+  budgetId        Int       @map("budget_id")
+  categoryId      Int       @map("category_id")
+  plannedMinor    BigInt    @map("planned_minor")
+  notes           String?
+  createdAt       DateTime? @map("created_at")
+  updatedAt       DateTime? @updatedAt @map("updated_at")
+  budget          Budget    @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  category        Category  @relation(fields: [categoryId], references: [id])
+
+  @@unique([budgetId, categoryId])
+  @@map("budget_lines")
+}
+
+model Goal {
+  id                       Int       @id @default(autoincrement())
+  name                     String
+  accountId                Int?      @map("account_id")
+  categoryId               Int?      @map("category_id")
+  targetMinor              BigInt    @map("target_minor")
+  currentMinor             BigInt    @default(0) @map("current_minor")
+  targetDate               DateTime? @map("target_date")
+  monthlyContributionMinor BigInt    @default(0) @map("monthly_contribution_minor")
+  priority                 Int       @default(3)
+  status                   String    @default("active")
+  sortOrder                Int       @default(0) @map("sort_order")
+  notes                    String?
+  createdAt                DateTime? @map("created_at")
+  updatedAt                DateTime? @updatedAt @map("updated_at")
+  deletedAt                DateTime? @map("deleted_at")
+  account                  Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  category                 Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("goals")
+}
+
+model Reminder {
+  id             Int       @id @default(autoincrement())
+  title          String
+  body           String?
+  dueAt          DateTime  @map("due_at")
+  channel        String    @default("in_app")
+  status         String    @default("pending")
+  remindableType String?   @map("remindable_type")
+  remindableId   Int?      @map("remindable_id")
+  sentAt         DateTime? @map("sent_at")
+  readAt         DateTime? @map("read_at")
+  metadata       Json?
+  createdAt      DateTime? @map("created_at")
+  updatedAt      DateTime? @updatedAt @map("updated_at")
+
+  @@index([dueAt])
+  @@index([status])
+  @@index([remindableType, remindableId])
+  @@map("reminders")
+}
+
+model BalanceSnapshot {
+  id           Int       @id @default(autoincrement())
+  accountId    Int       @map("account_id")
+  snapshotDate DateTime  @map("snapshot_date")
+  balanceMinor BigInt    @map("balance_minor")
+  source       String    @default("manual")
+  notes        String?
+  createdAt    DateTime? @map("created_at")
+  updatedAt    DateTime? @updatedAt @map("updated_at")
+  account      Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, snapshotDate])
+  @@map("balance_snapshots")
+}
+
+model AuditLog {
+  id            Int      @id @default(autoincrement())
+  event         String
+  auditableType String   @map("auditable_type")
+  auditableId   Int      @map("auditable_id")
+  oldValues     Json?    @map("old_values")
+  newValues     Json?    @map("new_values")
+  ipAddress     String?  @map("ip_address")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([auditableType, auditableId])
+  @@index([event])
+  @@map("audit_logs")
+}
+
+model CreditScore {
+  id         Int       @id @default(autoincrement())
+  score      Int
+  bureau     String    @default("Experian")
+  band       String?
+  recordedOn DateTime  @map("recorded_on")
+  source     String    @default("manual")
+  notes      String?
+  factors    Json?
+  createdAt  DateTime? @map("created_at")
+  updatedAt  DateTime? @updatedAt @map("updated_at")
+
+  @@unique([bureau, recordedOn])
+  @@index([recordedOn])
+  @@map("credit_scores")
+}
+
+model Payslip {
+  id               Int           @id @default(autoincrement())
+  originalFilename String        @map("original_filename")
+  storedPath       String        @map("stored_path")
+  mimeType         String?       @map("mime_type")
+  sizeBytes        BigInt        @default(0) @map("size_bytes")
+  employer         String?
+  periodStart      DateTime?     @map("period_start")
+  periodEnd        DateTime?     @map("period_end")
+  payDate          DateTime?     @map("pay_date")
+  grossMinor       BigInt?       @map("gross_minor")
+  netMinor         BigInt?       @map("net_minor")
+  payeMinor        BigInt?       @map("paye_minor")
+  uifMinor         BigInt?       @map("uif_minor")
+  deductionsMinor  BigInt?       @map("deductions_minor")
+  extractedText    String?       @map("extracted_text")
+  parseStatus      String        @default("needs_review") @map("parse_status")
+  metadata         Json?
+  incomeSourceId   Int?          @map("income_source_id")
+  createdAt        DateTime?     @map("created_at")
+  updatedAt        DateTime?     @updatedAt @map("updated_at")
+  incomeSource     IncomeSource? @relation(fields: [incomeSourceId], references: [id], onDelete: SetNull)
+
+  @@index([parseStatus])
+  @@map("payslips")
+}
+
+model DismissedMerchant {
+  id        Int       @id @default(autoincrement())
+  pattern   String    @unique
+  createdAt DateTime? @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+
+  @@map("dismissed_merchants")
+}
+
+model DismissedRecurringPattern {
+  id        Int       @id @default(autoincrement())
+  pattern   String    @unique
+  createdAt DateTime? @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+
+  @@map("dismissed_recurring_patterns")
+}

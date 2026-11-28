@@ -1,0 +1,63 @@
+import { connection, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { handle, noContent, ValidationError } from "@/lib/legacy/http";
+import { deletePrivateFile } from "@/lib/legacy/mutations";
+import { serializeImportBatch } from "@/lib/legacy/serialize";
+
+function batchId(value: string): number {
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new ValidationError("Import not found.", 404);
+  }
+
+  return parsed;
+}
+
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  await connection();
+  const { id } = await params;
+  const batch = await prisma.importBatch.findUnique({
+    where: { id: batchId(id) },
+    include: {
+      account: true,
+      rows: { orderBy: { id: "asc" } },
+    },
+  });
+
+  if (!batch) {
+    throw new ValidationError("Import not found.", 404);
+  }
+
+  return NextResponse.json({ data: serializeImportBatch(batch) });
+}
+
+export async function DELETE(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  return handle(async () => {
+    await connection();
+    const { id } = await params;
+    const batchIdValue = batchId(id);
+    const batch = await prisma.importBatch.findUnique({
+      where: { id: batchIdValue },
+      select: { id: true, storedPath: true },
+    });
+
+    if (!batch) {
+      throw new ValidationError("Import not found.", 404);
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.transaction.deleteMany({ where: { importBatchId: batch.id } });
+      await tx.importBatch.delete({ where: { id: batch.id } });
+    });
+    await deletePrivateFile(batch.storedPath);
+
+    return noContent();
+  });
+}

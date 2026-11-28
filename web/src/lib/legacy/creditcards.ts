@@ -1,0 +1,46 @@
+import { prisma } from "@/lib/db";
+import type { CreditCardData } from "@/lib/legacy/api";
+import { accountBalances, mapAccount } from "@/lib/legacy/accounts";
+import { toDateStringOrNull, toMoney } from "@/lib/legacy/shared";
+import { mapTransaction } from "@/lib/legacy/transactions";
+
+export async function getLegacyCreditCards(): Promise<CreditCardData[]> {
+  const cards = await prisma.account.findMany({
+    where: { type: "credit_card", isActive: true, deletedAt: null },
+    include: { savingsDetails: true, creditCardDetails: true },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  });
+
+  const balances = await accountBalances(cards);
+
+  const data: CreditCardData[] = [];
+
+  for (const card of cards) {
+    const balance = balances.get(card.id) ?? 0n;
+    const detail = card.creditCardDetails[0];
+    const outstanding = balance < 0n ? -balance : 0n;
+    const limit = detail?.creditLimitMinor ?? 0n;
+    const available = limit > outstanding ? limit - outstanding : 0n;
+
+    const transactions = await prisma.transaction.findMany({
+      where: { deletedAt: null, accountId: card.id },
+      include: { category: true },
+      orderBy: [{ occurredOn: "desc" }, { id: "desc" }],
+      take: 10,
+    });
+
+    data.push({
+      account: mapAccount(card, balance),
+      outstanding_minor: toMoney(outstanding),
+      available_credit_minor: toMoney(available),
+      utilisation_percent: limit > 0n
+        ? Math.round((Number(outstanding) / Number(limit)) * 1000) / 10
+        : null,
+      credit_balance_minor: toMoney(balance > 0n ? balance : 0n),
+      next_payment_due_date: toDateStringOrNull(detail?.nextPaymentDueDate),
+      recent_transactions: transactions.map((transaction) => mapTransaction(transaction)),
+    });
+  }
+
+  return data;
+}
