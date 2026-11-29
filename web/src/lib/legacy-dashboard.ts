@@ -199,6 +199,7 @@ export async function getLegacyDashboardData(): Promise<DashboardData> {
       budget_remaining_minor: toMoneyOrNull(data.kpis.budgetRemainingMinor),
       budget_available_minor: toMoneyOrNull(data.kpis.budgetAvailableMinor),
       discretionary_minor: toMoney(data.kpis.discretionaryMinor),
+      budget_days_left: data.kpis.budgetDaysLeft,
       savings_rate: data.kpis.savingsRate,
       projected_30d_main_minor: toMoneyOrNull(data.kpis.projected30dMainMinor),
       projected_30d_liquid_minor: toMoneyOrNull(data.kpis.projected30dLiquidMinor),

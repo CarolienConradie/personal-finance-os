@@ -32,7 +32,10 @@ export interface Kpis {
   committed_upcoming_minor: Money
   budget_remaining_minor: Money | null
   budget_available_minor: Money | null
+  /** Spendable now: liquid less what is owed on cards and loans. */
   discretionary_minor: Money
+  /** Days left in the month, counting today. */
+  budget_days_left: number
   inferred_upcoming_minor: Money
   savings_rate: number | null
   projected_30d_main_minor: Money | null

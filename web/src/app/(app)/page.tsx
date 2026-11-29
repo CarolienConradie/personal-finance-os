@@ -16,6 +16,20 @@ export default async function DashboardPage() {
   const [dashboard, goals] = await Promise.all([getLegacyDashboardData(), getLegacyGoals()])
   const { kpis, charts, budget, upcoming, accounts, tfsa, alerts, payday, period } = dashboard
   const budgetAvailable = kpis.budget_available_minor ?? 0
+  const daysLeft = Math.max(1, kpis.budget_days_left)
+  const perDay = Math.floor(budgetAvailable / daysLeft)
+  const month = period.label.split(' ')[0]
+  const dayWord = daysLeft === 1 ? 'day' : 'days'
+  // A month with no plan has nothing to spread out, which is not the same as having
+  // spent it all.
+  const budgetHint = kpis.budget_available_minor === null
+    ? `No budget set for ${month} yet`
+    : budgetAvailable > 0
+      ? `${daysLeft} ${dayWord} left in ${month} — about ${formatMoney(perDay)} a day`
+      : `${daysLeft} ${dayWord} left in ${month}, and the budget is already spent`
+  const spendableBreakdown = kpis.total_liabilities_minor > 0
+    ? `${formatMoney(kpis.liquid_minor)} liquid − ${formatMoney(kpis.total_liabilities_minor)} owed`
+    : `${formatMoney(kpis.liquid_minor)} liquid · nothing owed`
   const spendableCards = [
     {
       value: kpis.discretionary_minor,
@@ -24,10 +38,11 @@ export default async function DashboardPage() {
           key="spendable"
           label="Spendable now"
           value={formatMoney(kpis.discretionary_minor)}
-          hint="Cleared cash outside reserved accounts, minus scheduled credit card payments (next 30 days)"
+          hint="Liquid money less what you owe on cards and loans"
           icon={Gauge}
           tone={kpis.discretionary_minor < 0 ? 'terracotta' : 'emerald'}
           footerClassName="pt-2"
+          badge={<Badge tone="neutral">{spendableBreakdown}</Badge>}
         />
       ),
     },
@@ -38,7 +53,7 @@ export default async function DashboardPage() {
           key="budget"
           label="Budget spendable"
           value={formatMoney(budgetAvailable)}
-          hint="Budget left after committed payments are reserved — available for other spending"
+          hint={budgetHint}
           icon={PieChart}
           tone={budgetAvailable < 0 ? 'terracotta' : 'emerald'}
           footerClassName="pt-2"

@@ -279,9 +279,6 @@ export async function getDashboardData(asOf?: Date) {
   const chequeIds = accounts
     .filter((account) => account.type === "cheque")
     .map((account) => account.id);
-  const spendableAccountIds = accounts
-    .filter((account) => (account.type === "cheque" || account.type === "cash") && !account.isReserved)
-    .map((account) => account.id);
   const outlookEnd = addDaysLocal(today, 29);
   const forecastTo = monthEnd > outlookEnd ? monthEnd : outlookEnd;
   const budgetPromise = getBudgetSummary(today);
@@ -411,7 +408,6 @@ export async function getDashboardData(asOf?: Date) {
     if (liquidType) liquidAssets += balance;
   }
 
-  const spendableCash = sum(spendableAccountIds.map((id) => balances.get(id) ?? 0n));
   const savings = sumType(["savings"]);
   const investments = sumType(["investment"]);
   // Liabilities only count what is actually owed. A credit card paid beyond its
@@ -452,8 +448,20 @@ export async function getDashboardData(asOf?: Date) {
   const payday = nextPaydayDetails(today, settings?.paydayDay ?? 25);
   const committedUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "committed");
   const inferredUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "inferred");
-  const creditCardPayments = forecastOutflows(forecast.events, today, outlookEnd, spendableAccountIds, "credit_card");
-  const discretionary = spendableCash - creditCardPayments;
+  /**
+   * Spendable now: liquid money less what is owed.
+   *
+   * Liquid is cash and savings not set aside as reserved; what is owed is the balance
+   * on cards and loans — money already spent that the liquid has to cover. Both are the
+   * figures the net worth panel shows, so the card can be checked against it.
+   *
+   * It used to subtract only card repayments forecast in the next 30 days, which a card
+   * with nothing scheduled does not produce, so it came out as the cash balance alone.
+   */
+  const discretionary = liquidAssets - liabilities;
+
+  // Days the month's remaining budget has to cover, counting today.
+  const budgetDaysLeft = daysUntil(today, monthEnd) + 1;
   const trailingIncome = sum(
     trailingTransactions
       .filter((transaction) => transaction.type === "income" || transaction.type === "interest")
@@ -603,6 +611,7 @@ export async function getDashboardData(asOf?: Date) {
       budgetRemainingMinor: budget?.remainingMinor ?? null,
       budgetAvailableMinor: budget?.remainingAfterCommittedMinor ?? null,
       discretionaryMinor: discretionary,
+      budgetDaysLeft,
       savingsRate,
       projected30dMainMinor: outlookDaily.length > 0
         ? outlookDaily[outlookDaily.length - 1].main_balance_minor
