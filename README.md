@@ -1,5 +1,8 @@
 # Personal Finance OS
 
+[![CI](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml/badge.svg)](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-All_rights_reserved-orange.svg)](LICENSE)
+
 A personal finance dashboard and ledger built with Next.js 16, React 19, TypeScript, Prisma, Tailwind CSS, and PostgreSQL/Neon.
 
 The app tracks accounts, transactions, budgets, cash flow, income, savings, goals, imports, credit health, and reports. It also supports a hosted, read-only portfolio demo with one-click demo login.
@@ -45,9 +48,9 @@ Requires Node.js 20.19+ and pnpm 9.12+.
 
 ```bash
 cd web
-pnpm install
 cp .env.example .env
-# Set DATABASE_URL and DATABASE_URL_UNPOOLED in .env
+# Set DATABASE_URL and DATABASE_URL_UNPOOLED in .env (install runs prisma generate, which needs them)
+pnpm install
 pnpm db:migrate
 pnpm db:seed
 pnpm dev
@@ -104,3 +107,7 @@ Run these from `web/`:
 - `pnpm db:seed` — import demo data and create the configured seed user.
 - `pnpm db:setup` — migrate, then seed.
 - `pnpm db:user` — create or update a user with `FINANCE_PASSWORD`.
+
+## License
+
+All rights reserved (viewing only). See [LICENSE](LICENSE).

@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # prisma7.config.ts refuses to load without a connection string, and
+      # `pnpm install` runs `prisma generate` through it. Nothing in this job
+      # talks to a database, so point at a port where nothing listens: a step
+      # that tried would fail rather than pass by accident.
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/ci
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v7
+
+      # Reads the pnpm version from "packageManager" in web/package.json.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+        name: Lint
+
+      - run: pnpm typecheck
+        name: TypeScript
+
+      - run: pnpm test
+        name: Test
+
+      - run: pnpm build
+        name: Build
