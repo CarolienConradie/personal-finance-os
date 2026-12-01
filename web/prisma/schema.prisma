@@ -344,6 +344,9 @@ model IncomeOccurrence {
   id                  Int          @id @default(autoincrement())
   incomeSourceId      Int          @map("income_source_id")
   expectedDate        DateTime     @map("expected_date")
+  /// The date the schedule put this pay on, kept once it is moved by hand, so the
+  /// schedule still recognises the moved pay as this slot rather than re-adding it.
+  scheduledDate       DateTime?    @map("scheduled_date")
   expectedAmountMinor BigInt       @map("expected_amount_minor")
   actualDate          DateTime?    @map("actual_date")
   actualAmountMinor   BigInt?      @map("actual_amount_minor")
@@ -396,6 +399,9 @@ model RecurringOccurrence {
   id                 Int              @id @default(autoincrement())
   recurringPaymentId Int              @map("recurring_payment_id")
   dueDate            DateTime         @map("due_date")
+  /// The date the schedule put this payment on, kept once it is moved by hand, so the
+  /// schedule still recognises the moved payment as this slot rather than re-adding it.
+  scheduledDate      DateTime?        @map("scheduled_date")
   amountMinor        BigInt           @map("amount_minor")
   status             String           @default("scheduled")
   paidAt             DateTime?        @map("paid_at")

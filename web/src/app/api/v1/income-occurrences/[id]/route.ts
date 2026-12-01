@@ -20,7 +20,12 @@ export async function PATCH(
     });
 
     const payload = body as Record<string, unknown>;
-    const data: { expectedDate?: Date; expectedAmountMinor?: bigint; status?: string } = {};
+    const data: {
+      expectedDate?: Date;
+      scheduledDate?: Date;
+      expectedAmountMinor?: bigint;
+      status?: string;
+    } = {};
 
     if (payload.expected_date !== undefined) {
       const raw = String(payload.expected_date);
@@ -52,6 +57,12 @@ export async function PATCH(
     });
     if (!existing) {
       return json({ message: "Income occurrence not found." }, 404);
+    }
+
+    // Remember the date the schedule gave this pay before it moves, or the next forecast
+    // takes the moved pay for one the schedule no longer expects and puts the old date back.
+    if (data.expectedDate && data.expectedDate.getTime() !== existing.expectedDate.getTime()) {
+      data.scheduledDate = existing.scheduledDate ?? existing.expectedDate;
     }
 
     const updated = await prisma.incomeOccurrence.update({

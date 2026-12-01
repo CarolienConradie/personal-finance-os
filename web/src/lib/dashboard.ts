@@ -12,6 +12,7 @@ import {
   startOfMonth,
 } from "@/lib/dates";
 import { buildForecast } from "@/lib/legacy/cashflow";
+import { nextPayday } from "@/lib/legacy/payday";
 import { countedStatuses } from "@/lib/legacy/shared";
 import { getLegacyBudget } from "@/lib/legacy/budgets";
 
@@ -446,7 +447,7 @@ export async function getDashboardData(asOf?: Date) {
   const incomeReceived = incomeReceivedRaw < 0n ? 0n : incomeReceivedRaw;
   const expenses = expensesRaw < 0n ? 0n : expensesRaw;
   const incomeExpected = incomeExpectedAggregate._sum.expectedAmountMinor ?? 0n;
-  const payday = nextPaydayDetails(today, settings?.paydayDay ?? 25);
+  const payday = nextPayday(forecast.events, today, nextPaydayDetails(today, settings?.paydayDay ?? 25));
   const committedUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "committed");
   const inferredUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "inferred");
   /**

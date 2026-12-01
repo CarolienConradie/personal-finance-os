@@ -25,6 +25,7 @@ export async function PATCH(
       status?: string;
       paidAt?: Date | null;
       dueDate?: Date;
+      scheduledDate?: Date;
       amountMinor?: bigint;
       notes?: string | null;
       transactionId?: number | null;
@@ -79,6 +80,12 @@ export async function PATCH(
     });
     if (!existing) {
       return json({ message: "Recurring occurrence not found." }, 404);
+    }
+
+    // Remember the date the schedule gave this payment before it moves, or the next
+    // forecast finds that date empty and schedules the payment there a second time.
+    if (data.dueDate && data.dueDate.getTime() !== existing.dueDate.getTime()) {
+      data.scheduledDate = existing.scheduledDate ?? existing.dueDate;
     }
 
     // Marking something paid should attach the bank line that paid it, so the forecast

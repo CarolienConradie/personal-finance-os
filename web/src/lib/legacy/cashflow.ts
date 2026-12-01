@@ -134,6 +134,22 @@ function withDayOfMonth(date: Date, day: number | null): Date {
   return next;
 }
 
+/**
+ * Expected pays the schedule no longer has a slot for.
+ *
+ * Each is judged by the slot the schedule gave it, not the date it sits on now. Moving
+ * December's pay from the 24th to the 18th by hand used to make it look like a pay the
+ * schedule had dropped: it was deleted, and the 24th put back in its place.
+ */
+export function staleIncomeOccurrences(
+  occurrences: Array<{ id: number; expectedDate: Date; scheduledDate: Date | null }>,
+  scheduled: Set<string>,
+): number[] {
+  return occurrences
+    .filter((occurrence) => !scheduled.has(dateKey(occurrence.scheduledDate ?? occurrence.expectedDate)))
+    .map((occurrence) => occurrence.id);
+}
+
 async function materialiseSchedules(until: Date): Promise<void> {
   const end = startOfDay(until);
   const [payments, sources, existingRecurring, existingIncome] = await Promise.all([
@@ -141,21 +157,27 @@ async function materialiseSchedules(until: Date): Promise<void> {
       where: { isActive: true, deletedAt: null },
     }),
     prisma.incomeSource.findMany({ where: { isActive: true } }),
+    // An occurrence fills the slot the schedule gave it, wherever it has been moved
+    // since, so slots are matched on that and not on the date it now sits on.
     prisma.recurringOccurrence.findMany({
-      where: { dueDate: { lte: end } },
-      select: { recurringPaymentId: true, dueDate: true },
+      where: { OR: [{ dueDate: { lte: end } }, { scheduledDate: { lte: end } }] },
+      select: { recurringPaymentId: true, dueDate: true, scheduledDate: true },
     }),
     prisma.incomeOccurrence.findMany({
-      where: { expectedDate: { lte: end } },
-      select: { incomeSourceId: true, expectedDate: true },
+      where: { OR: [{ expectedDate: { lte: end } }, { scheduledDate: { lte: end } }] },
+      select: { incomeSourceId: true, expectedDate: true, scheduledDate: true },
     }),
   ]);
 
   const recurringKeys = new Set(
-    existingRecurring.map((item) => `${item.recurringPaymentId}:${dateKey(item.dueDate)}`),
+    existingRecurring.map(
+      (item) => `${item.recurringPaymentId}:${dateKey(item.scheduledDate ?? item.dueDate)}`,
+    ),
   );
   const incomeKeys = new Set(
-    existingIncome.map((item) => `${item.incomeSourceId}:${dateKey(item.expectedDate)}`),
+    existingIncome.map(
+      (item) => `${item.incomeSourceId}:${dateKey(item.scheduledDate ?? item.expectedDate)}`,
+    ),
   );
   const newRecurring: Array<{
     recurringPaymentId: number;
@@ -262,23 +284,25 @@ async function materialiseSchedules(until: Date): Promise<void> {
   // Changing when a source pays — a payslip moving payday from the 17th to the 25th,
   // say — used to leave the old date sitting in the forecast next to the new one. For
   // money still to come the schedule is the only truth, so drop what it no longer
-  // expects. Anything already received, or tied to a transaction, is left alone.
+  // expects. Anything already received, or tied to a transaction, is left alone, and a
+  // pay moved by hand is judged by the slot it was moved from.
   const today = startOfDay(new Date());
 
   for (const [sourceId, scheduled] of scheduledIncomeDates) {
-    const stale = await prisma.incomeOccurrence.findMany({
+    const candidates = await prisma.incomeOccurrence.findMany({
       where: {
         incomeSourceId: sourceId,
         status: "expected",
         transactionId: null,
-        expectedDate: { gt: today, lte: end },
+        OR: [
+          { scheduledDate: null, expectedDate: { gt: today, lte: end } },
+          { scheduledDate: { gt: today, lte: end } },
+        ],
       },
-      select: { id: true, expectedDate: true },
+      select: { id: true, expectedDate: true, scheduledDate: true },
     });
 
-    const staleIds = stale
-      .filter((occurrence) => !scheduled.has(dateKey(occurrence.expectedDate)))
-      .map((occurrence) => occurrence.id);
+    const staleIds = staleIncomeOccurrences(candidates, scheduled);
 
     if (staleIds.length > 0) {
       await prisma.incomeOccurrence.deleteMany({ where: { id: { in: staleIds } } });

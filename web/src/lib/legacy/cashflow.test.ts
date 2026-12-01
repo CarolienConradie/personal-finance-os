@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lastSeenOn, nextDateForCadence } from "@/lib/legacy/cashflow";
+import { lastSeenOn, nextDateForCadence, staleIncomeOccurrences } from "@/lib/legacy/cashflow";
 
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const key = (date: Date) => date.toISOString().slice(0, 10);
@@ -67,5 +67,25 @@ describe("lastSeenOn", () => {
 
   it("ignores a charge that does not name the merchant", () => {
     expect(seen("CORNER CAFE", -35000n)).toBe("2026-10-16");
+  });
+});
+
+describe("staleIncomeOccurrences", () => {
+  // The schedule pays on the 24th (Christmas moves the 25th a day earlier).
+  const scheduled = new Set(["2026-12-24"]);
+
+  it("keeps a pay moved by hand, judged by the slot it was moved from", () => {
+    const moved = { id: 1, expectedDate: day("2026-12-18"), scheduledDate: day("2026-12-24") };
+    expect(staleIncomeOccurrences([moved], scheduled)).toEqual([]);
+  });
+
+  it("drops a pay the schedule no longer has", () => {
+    const leftover = { id: 2, expectedDate: day("2026-12-17"), scheduledDate: null };
+    expect(staleIncomeOccurrences([leftover], scheduled)).toEqual([2]);
+  });
+
+  it("drops a moved pay once its own slot leaves the schedule", () => {
+    const moved = { id: 3, expectedDate: day("2026-12-18"), scheduledDate: day("2026-12-17") };
+    expect(staleIncomeOccurrences([moved], scheduled)).toEqual([3]);
   });
 });
