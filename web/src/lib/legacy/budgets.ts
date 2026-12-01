@@ -11,6 +11,7 @@ import type {
 import { buildForecast } from "@/lib/legacy/cashflow";
 import {
   budgetGroups,
+  countedStatuses,
   descendantIds,
   excludedFromBudgetSlugs,
   groupForSlug,
@@ -125,16 +126,44 @@ export function reservedForMonth(
   return reserved;
 }
 
+const monthNames = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** What a month's plan is called when it is not given a name of its own. */
+export function defaultPlanName(periodStart: Date): string {
+  return `Monthly plan — ${monthNames[periodStart.getUTCMonth()]} ${periodStart.getUTCFullYear()}`;
+}
+
 export async function getLegacyBudget(asOfInput?: Date): Promise<BudgetSummary | null> {
   const asOf = startOfDay(asOfInput ?? new Date());
   const monthStart = startOfMonth(asOf);
+  const monthEnd = endOfMonth(monthStart);
 
+  // A month with no plan of its own runs on the latest one saved before it, just as the
+  // usage history treats a plan as in force until it is replaced. Looking only for this
+  // month's plan left the first of every month with no budget at all until the
+  // envelopes were saved again.
   const budget = await prisma.budget.findFirst({
-    where: { periodStart: monthStart },
+    where: { periodStart: { lte: monthStart } },
     include: { lines: { include: { category: true } } },
+    orderBy: { periodStart: "desc" },
   });
 
   if (!budget) return null;
+
+  const carriedOver = budget.periodStart.getTime() !== monthStart.getTime();
 
   const previousMonthStart = addMonthsNoOverflow(monthStart, -1);
   const previousMonthEnd = addDays(monthStart, -1);
@@ -154,7 +183,7 @@ export async function getLegacyBudget(asOfInput?: Date): Promise<BudgetSummary |
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: monthStart, lte: asOf },
         excludeFromReports: false,
         excludeFromBudget: false,
@@ -165,7 +194,7 @@ export async function getLegacyBudget(asOfInput?: Date): Promise<BudgetSummary |
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: previousMonthStart, lte: previousMonthEnd },
         excludeFromReports: false,
         excludeFromBudget: false,
@@ -263,16 +292,20 @@ export async function getLegacyBudget(asOfInput?: Date): Promise<BudgetSummary |
   const plannedTotal = lines.reduce((total, line) => total + BigInt(line.planned_minor), 0n);
   const actualTotal = lines.reduce((total, line) => total + BigInt(line.actual_minor), 0n) + unbudgeted;
 
-  const forecast = await buildForecast(budget.periodStart, budget.periodEnd);
-  const committed = reservedForMonth(forecast.events, transactions, monthStart, budget.periodEnd);
+  const forecast = await buildForecast(monthStart, monthEnd);
+  const committed = reservedForMonth(forecast.events, transactions, monthStart, monthEnd);
 
   lines.sort((a, b) => a.planned_minor - b.planned_minor);
 
   return {
     id: budget.id,
-    name: budget.name,
-    period_start: toDateString(budget.periodStart),
-    period_end: toDateString(budget.periodEnd),
+    // Always this month's dates, so saving from the editor writes this month's own plan
+    // and leaves the one it carried over from untouched. Its name would only describe
+    // the month it was saved for.
+    name: carriedOver ? defaultPlanName(monthStart) : budget.name,
+    period_start: toDateString(monthStart),
+    period_end: toDateString(monthEnd),
+    plan_from: carriedOver ? toDateString(budget.periodStart).slice(0, 7) : null,
     planned_minor: toMoney(plannedTotal),
     actual_minor: toMoney(actualTotal),
     remaining_minor: toMoney(plannedTotal - actualTotal),
@@ -326,7 +359,7 @@ export async function getBudgetUsage(asOfInput?: Date, months = 6): Promise<Budg
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: monthStarts[0], lte: asOf },
         excludeFromReports: false,
         excludeFromBudget: false,
@@ -406,7 +439,7 @@ export async function getLegacyBudgetSuggestion(asOfInput?: Date, months = 3): P
   const spend = await prisma.transaction.findMany({
     where: {
       deletedAt: null,
-      status: "posted",
+      status: { in: [...countedStatuses] },
       occurredOn: { gte: from, lte: to },
       excludeFromReports: false,
       excludeFromBudget: false,

@@ -117,6 +117,13 @@ export function BudgetPage() {
               <CalendarRange className="size-3.5" />
               {formatDate(budget.period_start)} – {formatDate(budget.period_end)}
             </p>
+            {budget.plan_from ? (
+              <p className="mt-1.5 text-xs text-ink-muted">
+                Using {formatDate(`${budget.plan_from}-01`, 'MMMM')}&rsquo;s plan until you save one for{' '}
+                {formatDate(budget.period_start, 'MMMM')}. Editing it saves a new plan for{' '}
+                {formatDate(budget.period_start, 'MMMM')} only.
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             {budget.unbudgeted_minor > 0 ? (

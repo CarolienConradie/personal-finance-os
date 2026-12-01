@@ -12,7 +12,7 @@ import {
   startOfMonth,
 } from "@/lib/dates";
 import { ValidationError } from "@/lib/legacy/http";
-import { balanceStatuses } from "@/lib/legacy/shared";
+import { countedStatuses } from "@/lib/legacy/shared";
 
 export async function accountBalanceMinor(accountId: number): Promise<bigint> {
   const account = await prisma.account.findFirst({
@@ -25,7 +25,7 @@ export async function accountBalanceMinor(accountId: number): Promise<bigint> {
   }
 
   const sums = await prisma.transaction.aggregate({
-    where: { accountId, deletedAt: null, status: { in: [...balanceStatuses] } },
+    where: { accountId, deletedAt: null, status: { in: [...countedStatuses] } },
     _sum: { amountMinor: true },
   });
 

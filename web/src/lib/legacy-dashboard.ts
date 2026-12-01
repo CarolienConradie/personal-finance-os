@@ -82,6 +82,7 @@ function mapBudget(budget: Awaited<ReturnType<typeof getDashboardData>>["budget"
     name: budget.name,
     period_start: toDateString(budget.periodStart),
     period_end: toDateString(budget.periodEnd),
+    plan_from: budget.planFrom,
     planned_minor: toMoney(budget.plannedMinor),
     actual_minor: toMoney(budget.actualMinor),
     remaining_minor: toMoney(budget.remainingMinor),

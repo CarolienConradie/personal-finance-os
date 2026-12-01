@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import type { Account, CreditCardDetail, SavingsDetail } from "@/lib/legacy/api";
 import {
   accountTypeLabel,
-  balanceStatuses,
+  countedStatuses,
   metadataColor,
   paymentStrategyLabel,
   paymentStrategyValue,
@@ -73,7 +73,7 @@ export async function accountBalances(
     where: {
       deletedAt: null,
       accountId: { in: ids },
-      status: { in: [...balanceStatuses] },
+      status: { in: [...countedStatuses] },
       ...(asOf ? { occurredOn: { lte: asOf } } : {}),
     },
     _sum: { amountMinor: true },

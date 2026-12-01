@@ -78,6 +78,11 @@ export interface BudgetSummary {
   name: string
   period_start: string
   period_end: string
+  /**
+   * The month ('yyyy-MM') whose plan this month is running on when it has none of its
+   * own yet; null when the plan was saved for this month.
+   */
+  plan_from: string | null
   planned_minor: Money
   actual_minor: Money
   remaining_minor: Money

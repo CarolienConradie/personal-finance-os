@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { endOfMonth, startOfDay, startOfMonth } from "@/lib/dates";
-import { getLegacyBudget } from "@/lib/legacy/budgets";
+import { defaultPlanName, getLegacyBudget } from "@/lib/legacy/budgets";
 import {
   InputError,
   dataResponse,
@@ -13,21 +13,6 @@ import {
   parseString,
   readObject,
 } from "@/lib/legacy/mutation-input";
-
-const monthNames = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
 
 interface BudgetLineInput {
   categoryId: number;
@@ -94,7 +79,7 @@ export async function POST(request: Request) {
 
     const name = nameValue && nameValue.length > 0
       ? nameValue
-      : `Monthly plan — ${monthNames[periodStart.getUTCMonth()]} ${periodStart.getUTCFullYear()}`;
+      : defaultPlanName(periodStart);
 
     const result = await prisma.$transaction(async (tx) => {
       const existing = await tx.budget.findUnique({

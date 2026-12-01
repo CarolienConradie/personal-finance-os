@@ -126,13 +126,18 @@ export const budgetGroups: Array<{ id: string; label: string }> = [
  * rather than excluding the whole category.
  */
 /**
- * Statuses that count toward an account balance.
+ * Statuses that count as money that has moved: toward account balances, and toward
+ * spending wherever it is measured (budget envelopes, the dashboard, forecast accuracy).
  *
  * A pending charge is money already spent — it just has not cleared. Leaving it out
  * overstates a cheque balance and, on a credit card, makes a card look further in
- * credit than it is.
+ * credit than it is. Counting it in balances but not in spending was worse still: a
+ * card charge imported as pending lowered the card balance but left the budget
+ * untouched until a later statement cleared it. When the cleared charge arrives on a
+ * later statement with the same amount, the import settles the pending row in place
+ * rather than adding a second one.
  */
-export const balanceStatuses = ["posted", "pending"] as const;
+export const countedStatuses = ["posted", "pending"] as const;
 
 export const transferCategorySlugs = new Set([
   "financial.credit_card_payment",

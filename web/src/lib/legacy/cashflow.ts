@@ -20,6 +20,7 @@ import type {
 } from "@/lib/legacy/api";
 import {
   DISMISSED_EVENT_EXPIRY_DAYS,
+  countedStatuses,
   transferCategorySlugs,
   metadataBeneficiary,
   normaliseDetectedDescription,
@@ -503,7 +504,26 @@ function cadenceLabel(cadence: string): string {
   }
 }
 
-function nextDateForCadence(cadence: string, day: number, today: Date, lastDate: Date): Date {
+/**
+ * When an inferred payment is next due.
+ *
+ * `lastDate` is the latest payment seen, so a due date after it that has arrived with
+ * nothing to show for it is still outstanding, not skipped. Card fees charged on the
+ * last day of the month, say, only appear once that statement is imported. Rolling
+ * such a payment on to next month the moment its day arrived dropped it from what is
+ * coming up while it was still to be paid.
+ *
+ * So an outstanding payment stays due, shown as due today, until it is seen. Only once
+ * it is more than `graceDays` late is it taken as skipped, and the one after forecast
+ * instead.
+ */
+export function nextDateForCadence(
+  cadence: string,
+  day: number,
+  today: Date,
+  lastDate: Date,
+  graceDays: number,
+): Date {
   const advance = (date: Date): Date => {
     if (cadence === "weekly") return addDays(date, 7);
     if (cadence === "fortnightly") return addDays(date, 14);
@@ -511,11 +531,48 @@ function nextDateForCadence(cadence: string, day: number, today: Date, lastDate:
     return withDayOfMonth(addMonthsNoOverflow(date, months), day);
   };
 
+  const lapsed = addDays(today, -graceDays);
   let candidate = advance(lastDate);
-  while (candidate <= today) {
+  while (candidate < lapsed) {
     candidate = advance(candidate);
   }
-  return candidate;
+  return candidate < today ? today : candidate;
+}
+
+/**
+ * The latest day a recurring payment was seen, however the bank worded it.
+ *
+ * Patterns are grouped by description, which misses the same charge worded another
+ * way. That is how a pending card charge usually arrives ("STREAMCO*SUB +1800…" before
+ * "STREAMCO SUBSCRIPTION 9.99 USD"), and without this a payment already made would be shown
+ * as still due. A later charge on the same account that names the merchant and comes
+ * within 35% of the usual amount counts as a sighting: the same test that stops an
+ * inferred payment doubling up a scheduled one.
+ */
+export function lastSeenOn(
+  key: string,
+  typicalMinor: number,
+  accountId: number,
+  lastDate: Date,
+  transactions: Array<{ accountId: number; occurredOn: Date; description: string; amountMinor: bigint }>,
+): Date {
+  const words = key.split(" ").filter((word) => word.length >= 4 && word !== "payment");
+  let seen = lastDate;
+
+  for (const transaction of transactions) {
+    if (transaction.accountId !== accountId) continue;
+
+    const when = startOfDay(transaction.occurredOn);
+    if (when <= seen) continue;
+
+    const magnitude = Number(transaction.amountMinor < 0n ? -transaction.amountMinor : transaction.amountMinor);
+    if (magnitude < typicalMinor * 0.65 || magnitude > typicalMinor * 1.35) continue;
+
+    const text = normaliseDetectedDescription(transaction.description);
+    if (words.some((word) => text.includes(word))) seen = when;
+  }
+
+  return seen;
 }
 
 function inferDay(transactions: Array<{ occurredOn: Date }>): number {
@@ -601,7 +658,7 @@ async function detectRecurring(today: Date): Promise<DetectedItem[]> {
       where: {
         deletedAt: null,
         type: { in: ["expense", "fee"] },
-        status: "posted",
+        status: { in: [...countedStatuses] },
         excludeFromReports: false,
         occurredOn: { gte: addDays(today, -365), lte: today },
       },
@@ -622,6 +679,11 @@ async function detectRecurring(today: Date): Promise<DetectedItem[]> {
   const seen = new Set<string>();
 
   for (const transaction of transactions) {
+    // Patterns come from cleared charges only: a pending one is often worded
+    // differently and would split a payment into two half-seen patterns. Pending
+    // charges still count as sightings below.
+    if (transaction.status !== "posted") continue;
+
     const key = normaliseDetectedDescription(transaction.description);
     if (key === "") continue;
 
@@ -673,13 +735,17 @@ async function detectRecurring(today: Date): Promise<DetectedItem[]> {
 
     const last = recent[recent.length - 1];
     const category = last?.category ?? null;
+    const typical = amounts[Math.floor((amounts.length - 1) / 2)];
+    const seenOn = lastSeenOn(key, typical, account.id, lastDate, transactions);
 
     results.push({
       key,
       name: displayName(recent, key),
-      amountMinor: amounts[Math.floor((amounts.length - 1) / 2)],
+      amountMinor: typical,
       cadenceLabel: cadenceLabel(cadence),
-      nextDate: toDateString(nextDateForCadence(cadence, day, today, lastDate)),
+      nextDate: toDateString(
+        nextDateForCadence(cadence, day, today, seenOn, inferredEventToleranceDays(cadenceLabel(cadence))),
+      ),
       accountId: account.id,
       accountName: account.name,
       category: category?.name ?? null,
@@ -1252,7 +1318,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
         occurredOn: { gte: from, lte: to },
         type: { in: ["expense", "fee", "transfer"] },
         direction: "debit",
-        status: "posted",
+        status: { in: [...countedStatuses] },
         excludeFromReports: false,
       },
       include: { account: true, category: true },

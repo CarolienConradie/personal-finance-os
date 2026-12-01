@@ -12,7 +12,7 @@ import {
   startOfMonth,
 } from "@/lib/dates";
 import { buildForecast } from "@/lib/legacy/cashflow";
-import { balanceStatuses } from "@/lib/legacy/shared";
+import { countedStatuses } from "@/lib/legacy/shared";
 import { getLegacyBudget } from "@/lib/legacy/budgets";
 
 function sum(values: bigint[]): bigint {
@@ -71,7 +71,7 @@ async function accountBalances(accounts: Array<{ id: number; openingBalanceMinor
     where: {
       deletedAt: null,
       accountId: { in: ids },
-      status: { in: [...balanceStatuses] },
+      status: { in: [...countedStatuses] },
       occurredOn: { lte: asOf },
     },
     _sum: { amountMinor: true },
@@ -99,6 +99,7 @@ async function getBudgetSummary(asOf: Date) {
     name: summary.name,
     periodStart: fromDateKey(summary.period_start),
     periodEnd: fromDateKey(summary.period_end),
+    planFrom: summary.plan_from,
     plannedMinor: BigInt(summary.planned_minor),
     actualMinor: BigInt(summary.actual_minor),
     remainingMinor: BigInt(summary.remaining_minor),
@@ -302,7 +303,7 @@ export async function getDashboardData(asOf?: Date) {
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: monthStart, lte: today },
         excludeFromReports: false,
       },
@@ -323,7 +324,7 @@ export async function getDashboardData(asOf?: Date) {
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: addMonthsNoOverflow(monthStart, -3), lt: monthStart },
         excludeFromReports: false,
         type: { in: ["income", "interest", "expense", "fee"] },
@@ -333,7 +334,7 @@ export async function getDashboardData(asOf?: Date) {
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: addMonthsNoOverflow(monthStart, -5), lte: today },
         excludeFromReports: false,
         type: { in: ["income", "interest", "expense", "fee"] },
@@ -343,7 +344,7 @@ export async function getDashboardData(asOf?: Date) {
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        status: "posted",
+        status: { in: [...countedStatuses] },
         occurredOn: { gte: monthStart, lte: today },
         type: { in: ["expense", "fee"] },
         excludeFromReports: false,
