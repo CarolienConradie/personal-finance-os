@@ -3,6 +3,8 @@
 [![CI](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml/badge.svg)](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-All_rights_reserved-orange.svg)](LICENSE)
 
+**[Open the live demo](https://personal-finance-demo-nine.vercel.app/)** — no account needed; choose *Enter hosted demo* on the sign-in screen. Synthetic data, and every change is refused server-side.
+
 A personal finance dashboard and ledger built with Next.js 16, React 19, TypeScript, Prisma, Tailwind CSS, and PostgreSQL/Neon.
 
 The app tracks accounts, transactions, budgets, cash flow, income, savings, goals, imports, credit health, and reports. It also supports a hosted, read-only portfolio demo with one-click demo login.

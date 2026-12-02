@@ -36,8 +36,45 @@ if (userCount.count > 0 || settingsCount.count > 0) {
   throw new Error("Refusing to seed a database that already has users or settings");
 }
 
+/**
+ * The demo data was written around December 2026, and its date literals are fixed. Seeded
+ * unchanged in a later month it shows a dashboard whose newest transaction is months old,
+ * which reads as an abandoned app rather than a working one.
+ *
+ * So every date literal moves by a whole number of months before the SQL runs. Whole
+ * months, and every literal, so that nothing comes apart: a budget still covers the month
+ * its transactions fall in, an income occurrence still lands on its pay date, and the
+ * day of the month never changes. Days are clamped, so the 31st of a 30-day month becomes
+ * the 30th rather than rolling into the next one.
+ *
+ * It does not try to make the current month look busy. On the 2nd of a month a finance
+ * app has little to show, and that is honest.
+ */
+const SEED_REFERENCE_MONTH = "2026-12";
+
+function monthsToShift(reference, today = new Date()) {
+  const [year, month] = reference.split("-").map(Number);
+  return (today.getFullYear() - year) * 12 + (today.getMonth() + 1 - month);
+}
+
+function shiftDateLiterals(sql, months) {
+  if (months === 0) return sql;
+  return sql.replace(/(\d{4})-(\d{2})-(\d{2})/g, (whole, y, m, d) => {
+    const moved = new Date(Date.UTC(Number(y), Number(m) - 1 + months, 1));
+    const lastDay = new Date(Date.UTC(moved.getUTCFullYear(), moved.getUTCMonth() + 1, 0)).getUTCDate();
+    const day = Math.min(Number(d), lastDay);
+    return [
+      moved.getUTCFullYear(),
+      String(moved.getUTCMonth() + 1).padStart(2, "0"),
+      String(day).padStart(2, "0"),
+    ].join("-");
+  });
+}
+
 const seedFile = path.resolve(process.cwd(), "prisma/seed/demo-data.sql");
-const seedSql = await readFile(seedFile, "utf8");
+const rawSeedSql = await readFile(seedFile, "utf8");
+const shift = monthsToShift(SEED_REFERENCE_MONTH);
+const seedSql = shiftDateLiterals(rawSeedSql, shift);
 const statements = seedSql
   .split(/;\n/)
   .map((statement) => statement.trim())
@@ -57,3 +94,8 @@ await sql`UPDATE "settings" SET "demo_mode" = ${mode === "demo"}`;
 
 console.log(`Seeded ${mode} workspace: ${email}`);
 console.log(`Applied ${statements.length} seed statements`);
+console.log(
+  shift === 0
+    ? `Demo dates left as written (reference month ${SEED_REFERENCE_MONTH})`
+    : `Demo dates moved ${shift} month(s) forward from ${SEED_REFERENCE_MONTH}`,
+);
