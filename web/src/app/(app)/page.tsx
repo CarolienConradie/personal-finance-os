@@ -104,7 +104,11 @@ export default async function DashboardPage() {
         <KpiCard
           label="Expenses this month"
           value={formatMoney(kpis.expenses_minor)}
-          hint={`${period.label} to date`}
+          hint={
+            kpis.expenses_paid_out_minor > 0
+              ? `${period.label} to date, including ${formatMoney(kpis.expenses_paid_out_minor)} paid to other accounts`
+              : `${period.label} to date`
+          }
           icon={Receipt}
           tone="ochre"
         />

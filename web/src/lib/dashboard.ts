@@ -13,7 +13,7 @@ import {
 } from "@/lib/dates";
 import { buildForecast } from "@/lib/legacy/cashflow";
 import { nextPayday } from "@/lib/legacy/payday";
-import { countedStatuses } from "@/lib/legacy/shared";
+import { countedStatuses, transferCategorySlugs } from "@/lib/legacy/shared";
 import { getLegacyBudget } from "@/lib/legacy/budgets";
 
 function sum(values: bigint[]): bigint {
@@ -265,6 +265,69 @@ function netWorthSeries(
   return series;
 }
 
+/** How many days apart the two sides of a move between your own accounts can be dated. */
+const ownTransferDays = 3;
+
+/**
+ * What went out this month: spending, plus money paid to accounts this app doesn't track.
+ *
+ * Expenses and fees are the spending. A transfer out counts too when the money doesn't
+ * land in another of your accounts here, such as a payment to an account at another
+ * bank: it has left your money just like a purchase. A move between your own accounts
+ * (cheque to savings, a TFSA, the card) shows as a transfer in on the other account,
+ * and is not spending. Card and debt repayments stay out even before the other side
+ * comes in, because their purchases are already counted.
+ *
+ * Whether a payment counts against the budget is a separate choice, so one left out
+ * of the budget still counts here.
+ */
+export function monthOutgoings(
+  transactions: Array<{
+    type: string;
+    amountMinor: bigint;
+    accountId: number;
+    occurredOn: Date;
+    category: { slug: string } | null;
+  }>,
+  transfersIn: Array<{ amountMinor: bigint; accountId: number; occurredOn: Date }>,
+): { spentMinor: bigint; paidOutMinor: bigint } {
+  let spent = 0n;
+  let paidOut = 0n;
+  const unmatched = [...transfersIn];
+
+  for (const transaction of transactions) {
+    if (transaction.type === "expense" || transaction.type === "fee") {
+      spent -= transaction.amountMinor;
+      continue;
+    }
+    if (transaction.type !== "transfer" || transaction.amountMinor >= 0n) continue;
+    if (transaction.category && transferCategorySlugs.has(transaction.category.slug)) continue;
+
+    // Each transfer in pairs with one transfer out, the nearest in date, so two equal
+    // payments on one day can't both be explained by a single arrival.
+    let match = -1;
+    let gap = Infinity;
+    unmatched.forEach((arrival, index) => {
+      const days = Math.abs(daysUntil(transaction.occurredOn, arrival.occurredOn));
+      if (
+        arrival.accountId !== transaction.accountId
+        && arrival.amountMinor === -transaction.amountMinor
+        && days <= ownTransferDays
+        && days < gap
+      ) {
+        match = index;
+        gap = days;
+      }
+    });
+
+    if (match >= 0) unmatched.splice(match, 1);
+    else paidOut -= transaction.amountMinor;
+  }
+
+  // Refunds can outweigh a quiet month's spending; that is not negative spending.
+  return { spentMinor: spent < 0n ? 0n : spent, paidOutMinor: paidOut };
+}
+
 export async function getDashboardData(asOf?: Date) {
   await connection();
   const today = startOfDay(asOf ?? new Date());
@@ -288,6 +351,7 @@ export async function getDashboardData(asOf?: Date) {
     settings,
     balances,
     mtdTransactions,
+    mtdTransfersIn,
     incomeExpectedAggregate,
     budget,
     forecast,
@@ -308,7 +372,26 @@ export async function getDashboardData(asOf?: Date) {
         occurredOn: { gte: monthStart, lte: today },
         excludeFromReports: false,
       },
-      select: { type: true, amountMinor: true },
+      select: {
+        type: true,
+        amountMinor: true,
+        accountId: true,
+        occurredOn: true,
+        category: { select: { slug: true } },
+      },
+      orderBy: [{ occurredOn: "asc" }, { id: "asc" }],
+    }),
+    // Money arriving in your own accounts, a few days either side of the month, to tell
+    // moves between them apart from payments to someone else.
+    prisma.transaction.findMany({
+      where: {
+        deletedAt: null,
+        status: { in: [...countedStatuses] },
+        type: "transfer",
+        amountMinor: { gt: 0n },
+        occurredOn: { gte: addDaysLocal(monthStart, -ownTransferDays), lte: addDaysLocal(today, ownTransferDays) },
+      },
+      select: { amountMinor: true, accountId: true, occurredOn: true },
     }),
     // Only income you still have counts. Without this an income that was switched
     // off, or one left behind by an earlier payslip, kept inflating the month's
@@ -439,13 +522,8 @@ export async function getDashboardData(asOf?: Date) {
       .filter((transaction) => transaction.type === "income" || transaction.type === "interest")
       .map((transaction) => transaction.amountMinor),
   );
-  const expensesRaw = -sum(
-    mtdTransactions
-      .filter((transaction) => transaction.type === "expense" || transaction.type === "fee")
-      .map((transaction) => transaction.amountMinor),
-  );
+  const outgoings = monthOutgoings(mtdTransactions, mtdTransfersIn);
   const incomeReceived = incomeReceivedRaw < 0n ? 0n : incomeReceivedRaw;
-  const expenses = expensesRaw < 0n ? 0n : expensesRaw;
   const incomeExpected = incomeExpectedAggregate._sum.expectedAmountMinor ?? 0n;
   const payday = nextPayday(forecast.events, today, nextPaydayDetails(today, settings?.paydayDay ?? 25));
   const committedUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "committed");
@@ -607,7 +685,8 @@ export async function getDashboardData(asOf?: Date) {
       netWorthMinor: totalAssets - liabilities,
       incomeExpectedMinor: incomeExpected,
       incomeReceivedMinor: incomeReceived,
-      expensesMinor: expenses,
+      expensesMinor: outgoings.spentMinor + outgoings.paidOutMinor,
+      expensesPaidOutMinor: outgoings.paidOutMinor,
       committedUpcomingMinor: committedUpcoming,
       inferredUpcomingMinor: inferredUpcoming,
       budgetRemainingMinor: budget?.remainingMinor ?? null,
