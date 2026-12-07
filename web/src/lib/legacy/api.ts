@@ -30,8 +30,6 @@ export interface Kpis {
   income_received_minor: Money
   /** Spending this month plus payments to accounts the app does not track, whether budgeted or not. */
   expenses_minor: Money
-  /** The part of expenses_minor paid to accounts the app does not track, such as at another bank. */
-  expenses_paid_out_minor: Money
   committed_upcoming_minor: Money
   budget_remaining_minor: Money | null
   budget_available_minor: Money | null

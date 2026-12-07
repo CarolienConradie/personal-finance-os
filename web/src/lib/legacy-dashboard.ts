@@ -195,7 +195,6 @@ export async function getLegacyDashboardData(): Promise<DashboardData> {
       income_expected_minor: toMoney(data.kpis.incomeExpectedMinor),
       income_received_minor: toMoney(data.kpis.incomeReceivedMinor),
       expenses_minor: toMoney(data.kpis.expensesMinor),
-      expenses_paid_out_minor: toMoney(data.kpis.expensesPaidOutMinor),
       committed_upcoming_minor: toMoney(data.kpis.committedUpcomingMinor),
       inferred_upcoming_minor: toMoney(data.kpis.inferredUpcomingMinor),
       budget_remaining_minor: toMoneyOrNull(data.kpis.budgetRemainingMinor),

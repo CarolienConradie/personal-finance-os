@@ -686,7 +686,6 @@ export async function getDashboardData(asOf?: Date) {
       incomeExpectedMinor: incomeExpected,
       incomeReceivedMinor: incomeReceived,
       expensesMinor: outgoings.spentMinor + outgoings.paidOutMinor,
-      expensesPaidOutMinor: outgoings.paidOutMinor,
       committedUpcomingMinor: committedUpcoming,
       inferredUpcomingMinor: inferredUpcoming,
       budgetRemainingMinor: budget?.remainingMinor ?? null,
