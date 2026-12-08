@@ -1,7 +1,7 @@
 # Personal Finance OS
 
 [![CI](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml/badge.svg)](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-All_rights_reserved-orange.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **[Open the live demo](https://personal-finance-demo-nine.vercel.app/)** — no account needed; choose *Enter hosted demo* on the sign-in screen. Synthetic data, and every change is refused server-side.
 
@@ -112,4 +112,4 @@ Run these from `web/`:
 
 ## License
 
-All rights reserved (viewing only). See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
