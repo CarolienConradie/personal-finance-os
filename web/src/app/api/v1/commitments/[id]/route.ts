@@ -16,9 +16,9 @@ import {
   requiredInt,
   requiredString,
   ValidationError,
-} from "@/lib/legacy/http";
-import { findObligationTransaction } from "@/lib/legacy/mutations";
-import { serializeCommitment } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { findObligationTransaction } from "@/lib/finance/mutations";
+import { serializeCommitment } from "@/lib/finance/serialize";
 
 const statuses = ["unpaid", "paid", "cancelled"] as const;
 

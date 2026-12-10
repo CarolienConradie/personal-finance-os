@@ -1,6 +1,6 @@
 import { connection, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getLegacyGoals } from "@/lib/legacy-dashboard";
+import { getGoals } from "@/lib/finance/overview";
 import {
   ensureAccountExists,
   ensureCategoryExists,
@@ -13,16 +13,16 @@ import {
   readJsonObject,
   requiredInt,
   requiredString,
-} from "@/lib/legacy/http";
-import { accountBalanceMinor } from "@/lib/legacy/mutations";
-import { serializeGoal } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { accountBalanceMinor } from "@/lib/finance/mutations";
+import { serializeGoal } from "@/lib/finance/serialize";
 
 const statuses = ["active", "completed", "paused"] as const;
 
 export async function GET() {
   await connection();
 
-  return NextResponse.json({ data: await getLegacyGoals() });
+  return NextResponse.json({ data: await getGoals() });
 }
 
 export async function POST(request: Request) {

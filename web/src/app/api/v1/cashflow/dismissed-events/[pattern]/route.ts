@@ -4,7 +4,7 @@ import {
   dataResponse,
   decodePathSegment,
   errorResponse,
-} from "@/lib/legacy/mutation-input";
+} from "@/lib/finance/mutation-input";
 
 function stripDetectedPrefix(pattern: string): string {
   const index = pattern.indexOf("detected:");

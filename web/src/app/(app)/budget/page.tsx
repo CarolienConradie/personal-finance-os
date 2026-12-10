@@ -1,3 +1,3 @@
-import { BudgetPage } from "@/components/legacy/pages/budget-page";
+import { BudgetPage } from "@/components/pages/budget-page";
 
 export default BudgetPage;

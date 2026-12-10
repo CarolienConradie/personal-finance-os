@@ -1,8 +1,8 @@
 import { connection, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { handle, noContent, ValidationError } from "@/lib/legacy/http";
-import { deletePrivateFile } from "@/lib/legacy/mutations";
-import { serializeImportBatch } from "@/lib/legacy/serialize";
+import { handle, noContent, ValidationError } from "@/lib/finance/http";
+import { deletePrivateFile } from "@/lib/finance/mutations";
+import { serializeImportBatch } from "@/lib/finance/serialize";
 
 function batchId(value: string): number {
   const parsed = Number(value);

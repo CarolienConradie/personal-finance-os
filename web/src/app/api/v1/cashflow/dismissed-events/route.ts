@@ -6,8 +6,8 @@ import {
   isRecord,
   parseString,
   readObject,
-} from "@/lib/legacy/mutation-input";
-import { DISMISSED_EVENT_EXPIRY_DAYS } from "@/lib/legacy/shared";
+} from "@/lib/finance/mutation-input";
+import { DISMISSED_EVENT_EXPIRY_DAYS } from "@/lib/finance/shared";
 
 function stripDetectedPrefix(pattern: string): string {
   const index = pattern.indexOf("detected:");

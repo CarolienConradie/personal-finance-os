@@ -1,3 +1,3 @@
-import { IncomePage } from "@/components/legacy/pages/income-page";
+import { IncomePage } from "@/components/pages/income-page";
 
 export default IncomePage;

@@ -19,9 +19,9 @@ import {
   requiredInt,
   requiredString,
   ValidationError,
-} from "@/lib/legacy/http";
-import { materialiseRecurringPayment, recurringHorizon } from "@/lib/legacy/mutations";
-import { serializeRecurringPayment } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { materialiseRecurringPayment, recurringHorizon } from "@/lib/finance/mutations";
+import { serializeRecurringPayment } from "@/lib/finance/serialize";
 
 const frequencies = [
   "weekly",

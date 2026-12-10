@@ -13,9 +13,9 @@ import {
   requiredDate,
   requiredInt,
   ValidationError,
-} from "@/lib/legacy/http";
-import { nextExpectedDate } from "@/lib/legacy/mutations";
-import { serializePayslip } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { nextExpectedDate } from "@/lib/finance/mutations";
+import { serializePayslip } from "@/lib/finance/serialize";
 
 const incomeKinds = ["salary", "freelance", "bonus", "interest", "other"] as const;
 

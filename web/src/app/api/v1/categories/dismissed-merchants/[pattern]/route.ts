@@ -3,8 +3,8 @@ import {
   dataResponse,
   decodePathSegment,
   errorResponse,
-} from "@/lib/legacy/mutation-input";
-import { restoreMerchant } from "@/lib/legacy/merchant-rules";
+} from "@/lib/finance/mutation-input";
+import { restoreMerchant } from "@/lib/finance/merchant-rules";
 
 export async function DELETE(
   _request: Request,

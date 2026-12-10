@@ -1,7 +1,7 @@
 import "@fontsource-variable/manrope";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { Providers } from "@/components/legacy/providers";
+import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {

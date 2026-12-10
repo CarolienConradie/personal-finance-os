@@ -1,10 +1,10 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { dateKey, fromDateKey } from "@/lib/dates";
-import { buildForecast, resolveForecastRange } from "@/lib/legacy/cashflow";
+import { buildForecast, resolveForecastRange } from "@/lib/finance/cashflow";
 import { prisma } from "@/lib/db";
-import type { ForecastEvent, Reminder } from "@/lib/legacy/api";
-import { asRecord } from "@/lib/legacy/serialize";
-import { toIsoString } from "@/lib/legacy/serializers";
+import type { ForecastEvent, Reminder } from "@/lib/finance/api";
+import { asRecord } from "@/lib/finance/serialize";
+import { toIsoString } from "@/lib/finance/serializers";
 
 type ReminderRow = Awaited<ReturnType<typeof loadReminders>>[number];
 

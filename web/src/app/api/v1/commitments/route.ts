@@ -1,7 +1,7 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { startOfDay } from "@/lib/dates";
-import type { Commitment } from "@/lib/legacy/api";
+import type { Commitment } from "@/lib/finance/api";
 import {
   ensureAccountExists,
   ensureCategoryExists,
@@ -15,13 +15,13 @@ import {
   requiredInt,
   requiredString,
   ValidationError,
-} from "@/lib/legacy/http";
-import { serializeCommitment } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { serializeCommitment } from "@/lib/finance/serialize";
 import {
   toDateString,
   toIsoString,
   toMoney,
-} from "@/lib/legacy/serializers";
+} from "@/lib/finance/serializers";
 
 const statuses = ["unpaid", "paid", "cancelled"] as const;
 

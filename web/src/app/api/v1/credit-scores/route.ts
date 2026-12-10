@@ -2,7 +2,7 @@ import { connection, NextResponse } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { addDays, dateKey } from "@/lib/dates";
-import type { CreditScore, CreditScoresData } from "@/lib/legacy/api";
+import type { CreditScore, CreditScoresData } from "@/lib/finance/api";
 import {
   handle,
   hasKey,
@@ -13,14 +13,14 @@ import {
   requiredInt,
   requiredStringArray,
   ValidationError,
-} from "@/lib/legacy/http";
-import { creditScoreBandFor, creditScoreBandLabel, serializeCreditScore } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { creditScoreBandFor, creditScoreBandLabel, serializeCreditScore } from "@/lib/finance/serialize";
 import {
   creditScoreBands,
   stringArrayOrNull,
   toDateString,
   toIsoString,
-} from "@/lib/legacy/serializers";
+} from "@/lib/finance/serializers";
 
 export async function POST(request: Request) {
   return handle(async () => {

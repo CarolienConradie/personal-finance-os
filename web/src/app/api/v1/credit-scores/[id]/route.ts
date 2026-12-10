@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
-import { handle, noContent, ValidationError } from "@/lib/legacy/http";
+import { handle, noContent, ValidationError } from "@/lib/finance/http";
 
 function scoreId(value: string): number {
   const parsed = Number(value);

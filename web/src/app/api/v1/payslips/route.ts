@@ -1,15 +1,15 @@
 import { connection, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { startOfDay } from "@/lib/dates";
-import type { Payslip, PayslipData } from "@/lib/legacy/api";
-import { handle, json, ValidationError } from "@/lib/legacy/http";
-import { writePrivateFile } from "@/lib/legacy/mutations";
+import type { Payslip, PayslipData } from "@/lib/finance/api";
+import { handle, json, ValidationError } from "@/lib/finance/http";
+import { writePrivateFile } from "@/lib/finance/mutations";
 import {
   failedPayslipParse,
   parsePayslipBytes,
   payslipDataFromParse,
-} from "@/lib/legacy/payslip-parser";
-import { serializePayslip } from "@/lib/legacy/serialize";
+} from "@/lib/finance/payslip-parser";
+import { serializePayslip } from "@/lib/finance/serialize";
 import {
   jsonObject,
   stringArray,
@@ -17,7 +17,7 @@ import {
   toIsoString,
   toMoney,
   toMoneyOrNull,
-} from "@/lib/legacy/serializers";
+} from "@/lib/finance/serializers";
 
 export async function POST(request: Request) {
   return handle(async () => {

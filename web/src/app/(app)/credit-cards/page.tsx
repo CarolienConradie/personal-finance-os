@@ -1,3 +1,3 @@
-import { CreditCardsPage } from "@/components/legacy/pages/credit-cards-page";
+import { CreditCardsPage } from "@/components/pages/credit-cards-page";
 
 export default CreditCardsPage;

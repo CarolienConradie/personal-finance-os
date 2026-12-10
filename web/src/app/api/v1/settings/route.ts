@@ -8,13 +8,13 @@ import {
   parseInteger,
   readObject,
   textResponse,
-} from "@/lib/legacy/mutation-input";
-import { getLegacySettings } from "@/lib/legacy-dashboard";
+} from "@/lib/finance/mutation-input";
+import { getSettings } from "@/lib/finance/overview";
 
 export async function GET() {
   await connection();
 
-  return NextResponse.json({ data: await getLegacySettings() });
+  return NextResponse.json({ data: await getSettings() });
 }
 
 export async function PATCH(request: Request) {

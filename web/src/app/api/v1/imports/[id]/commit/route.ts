@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { dateKey } from "@/lib/dates";
-import { suggestCategories } from "@/lib/legacy/category-suggester";
+import { suggestCategories } from "@/lib/finance/category-suggester";
 import {
   ensureCategoryExists,
   handle,
@@ -13,19 +13,19 @@ import {
   requiredInt,
   requiredString,
   ValidationError,
-} from "@/lib/legacy/http";
+} from "@/lib/finance/http";
 import {
   asRecord,
   serializeImportBatch,
-} from "@/lib/legacy/serialize";
+} from "@/lib/finance/serialize";
 import {
   dedupeHash,
   duplicateKey,
   exactKey,
   limitString,
-} from "@/lib/legacy/mutations";
-import { knownImportKeys } from "@/lib/legacy/import-duplicates";
-import { pickPendingToSettle } from "@/lib/legacy/import-matching";
+} from "@/lib/finance/mutations";
+import { knownImportKeys } from "@/lib/finance/import-duplicates";
+import { pickPendingToSettle } from "@/lib/finance/import-matching";
 
 const transactionTypes = ["income", "expense", "transfer", "interest", "fee"] as const;
 const directions = ["credit", "debit"] as const;

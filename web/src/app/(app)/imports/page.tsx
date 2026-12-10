@@ -1,3 +1,3 @@
-import { ImportsPage } from "@/components/legacy/pages/imports-page";
+import { ImportsPage } from "@/components/pages/imports-page";
 
 export default ImportsPage;

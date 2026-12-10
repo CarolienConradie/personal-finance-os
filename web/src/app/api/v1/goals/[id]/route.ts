@@ -16,9 +16,9 @@ import {
   requiredInt,
   requiredString,
   ValidationError,
-} from "@/lib/legacy/http";
-import { accountBalanceMinor } from "@/lib/legacy/mutations";
-import { serializeGoal } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { accountBalanceMinor } from "@/lib/finance/mutations";
+import { serializeGoal } from "@/lib/finance/serialize";
 
 const statuses = ["active", "completed", "paused"] as const;
 

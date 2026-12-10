@@ -1,3 +1,3 @@
-import { ReportsPage } from "@/components/legacy/pages/reports-page";
+import { ReportsPage } from "@/components/pages/reports-page";
 
 export default ReportsPage;

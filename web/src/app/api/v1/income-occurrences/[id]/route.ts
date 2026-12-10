@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { fromDateKey } from "@/lib/dates";
-import { handle, json, ValidationError } from "@/lib/legacy/http";
+import { handle, json, ValidationError } from "@/lib/finance/http";
 
 export async function PATCH(
   request: NextRequest,

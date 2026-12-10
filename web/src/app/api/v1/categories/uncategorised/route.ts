@@ -1,5 +1,5 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { getUncategorisedMerchants } from "@/lib/legacy/categories";
+import { getUncategorisedMerchants } from "@/lib/finance/categories";
 
 export async function GET(request: NextRequest) {
   await connection();

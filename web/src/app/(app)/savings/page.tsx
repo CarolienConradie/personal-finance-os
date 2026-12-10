@@ -1,3 +1,3 @@
-import { SavingsPage } from "@/components/legacy/pages/savings-page";
+import { SavingsPage } from "@/components/pages/savings-page";
 
 export default SavingsPage;

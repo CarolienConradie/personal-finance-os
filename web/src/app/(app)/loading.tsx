@@ -15,7 +15,7 @@ import ReportsLoading from './reports/loading'
 import SavingsLoading from './savings/loading'
 import SettingsLoading from './settings/loading'
 import TransactionsLoading from './transactions/loading'
-import { PanelSkeleton, Skeleton, StatSkeleton } from '@/components/legacy/ui/skeleton'
+import { PanelSkeleton, Skeleton, StatSkeleton } from '@/components/ui/skeleton'
 
 function DashboardLoading() {
   return (

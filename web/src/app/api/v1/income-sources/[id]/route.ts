@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
-import { nextExpectedDate } from "@/lib/legacy/mutations";
+import { nextExpectedDate } from "@/lib/finance/mutations";
 import {
   InputError,
   dataResponse,
@@ -11,9 +11,9 @@ import {
   parseString,
   readObject,
   textResponse,
-} from "@/lib/legacy/mutation-input";
-import { incomeKindLabel, toDateString, toMoney, toMoneyOrNull } from "@/lib/legacy/serializers";
-import { parseId } from "@/lib/legacy/shared";
+} from "@/lib/finance/mutation-input";
+import { incomeKindLabel, toDateString, toMoney, toMoneyOrNull } from "@/lib/finance/serializers";
+import { parseId } from "@/lib/finance/shared";
 
 async function serialize(id: number) {
   const source = await prisma.incomeSource.findUniqueOrThrow({

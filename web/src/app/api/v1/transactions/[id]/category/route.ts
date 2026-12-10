@@ -9,10 +9,10 @@ import {
   parseInteger,
   readObject,
   textResponse,
-} from "@/lib/legacy/mutation-input";
-import { createMerchantRule, merchantPatternFor } from "@/lib/legacy/merchant-rules";
-import { parseId } from "@/lib/legacy/shared";
-import { mapTransaction } from "@/lib/legacy/transactions";
+} from "@/lib/finance/mutation-input";
+import { createMerchantRule, merchantPatternFor } from "@/lib/finance/merchant-rules";
+import { parseId } from "@/lib/finance/shared";
+import { mapTransaction } from "@/lib/finance/transactions";
 
 export async function PATCH(
   request: Request,

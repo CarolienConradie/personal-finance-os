@@ -1,8 +1,8 @@
 import { connection, NextResponse } from "next/server";
-import { getLegacySavings } from "@/lib/legacy-dashboard";
+import { getSavings } from "@/lib/finance/overview";
 
 export async function GET() {
   await connection();
 
-  return NextResponse.json({ data: await getLegacySavings() });
+  return NextResponse.json({ data: await getSavings() });
 }

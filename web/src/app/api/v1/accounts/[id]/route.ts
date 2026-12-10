@@ -1,7 +1,7 @@
 import { connection, NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { accountBalances, getLegacyAccount, mapAccount } from "@/lib/legacy/accounts";
+import { accountBalances, getAccount, mapAccount } from "@/lib/finance/accounts";
 import {
   InputError,
   dataResponse,
@@ -15,8 +15,8 @@ import {
   parseString,
   readObject,
   textResponse,
-} from "@/lib/legacy/mutation-input";
-import { parseId } from "@/lib/legacy/shared";
+} from "@/lib/finance/mutation-input";
+import { parseId } from "@/lib/finance/shared";
 
 const savingsProductTypes = new Set([
   "tfsa",
@@ -53,7 +53,7 @@ export async function GET(
     return NextResponse.json({ message: "Not Found" }, { status: 404 });
   }
 
-  const account = await getLegacyAccount(accountId);
+  const account = await getAccount(accountId);
 
   if (!account) {
     return NextResponse.json({ message: "Not Found" }, { status: 404 });

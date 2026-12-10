@@ -1,23 +1,23 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { dateKey } from "@/lib/dates";
-import { suggestCategories } from "@/lib/legacy/category-suggester";
+import { suggestCategories } from "@/lib/finance/category-suggester";
 import {
   ensureAccountExists,
   handle,
   json,
   requiredInt,
   ValidationError,
-} from "@/lib/legacy/http";
-import { dedupeHash, duplicateKey, exactKey, writePrivateFile } from "@/lib/legacy/mutations";
-import { knownImportKeys } from "@/lib/legacy/import-duplicates";
-import { parseStatementBytes } from "@/lib/legacy/statement-parser";
-import { serializeImportBatch } from "@/lib/legacy/serialize";
+} from "@/lib/finance/http";
+import { dedupeHash, duplicateKey, exactKey, writePrivateFile } from "@/lib/finance/mutations";
+import { knownImportKeys } from "@/lib/finance/import-duplicates";
+import { parseStatementBytes } from "@/lib/finance/statement-parser";
+import { serializeImportBatch } from "@/lib/finance/serialize";
 import {
   mapImportBatch,
   paginationLinks,
   paginationMeta,
-} from "@/lib/legacy/serializers";
+} from "@/lib/finance/serializers";
 
 const allowedExtensions = ["pdf", "csv", "txt", "xlsx", "xls"];
 

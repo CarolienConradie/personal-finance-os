@@ -1,3 +1,3 @@
-import { AccountsPage } from "@/components/legacy/pages/accounts-page";
+import { AccountsPage } from "@/components/pages/accounts-page";
 
 export default AccountsPage;

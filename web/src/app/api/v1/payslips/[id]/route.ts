@@ -1,14 +1,14 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { startOfDay } from "@/lib/dates";
-import { handle, json, noContent, ValidationError } from "@/lib/legacy/http";
-import { deletePrivateFile, nextExpectedDate, StoredFileMissingError } from "@/lib/legacy/mutations";
+import { handle, json, noContent, ValidationError } from "@/lib/finance/http";
+import { deletePrivateFile, nextExpectedDate, StoredFileMissingError } from "@/lib/finance/mutations";
 import {
   failedPayslipParse,
   parseStoredPayslip,
   payslipDataFromParse,
-} from "@/lib/legacy/payslip-parser";
-import { serializePayslip } from "@/lib/legacy/serialize";
+} from "@/lib/finance/payslip-parser";
+import { serializePayslip } from "@/lib/finance/serialize";
 
 function payslipId(value: string): number {
   const parsed = Number(value);

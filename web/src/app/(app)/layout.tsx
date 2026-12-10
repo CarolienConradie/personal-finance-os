@@ -1,5 +1,5 @@
 import { Suspense, type ReactNode } from "react";
-import { AppShell } from "@/components/legacy/layout/app-shell";
+import { AppShell } from "@/components/layout/app-shell";
 import { getCurrentUser } from "@/lib/auth";
 import { isDemoDeployment } from "@/lib/deployment-mode";
 

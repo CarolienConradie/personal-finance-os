@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { endOfMonth, startOfDay, startOfMonth } from "@/lib/dates";
-import { defaultPlanName, getLegacyBudget } from "@/lib/legacy/budgets";
+import { defaultPlanName, getBudget } from "@/lib/finance/budgets";
 import {
   InputError,
   dataResponse,
@@ -12,7 +12,7 @@ import {
   parseInteger,
   parseString,
   readObject,
-} from "@/lib/legacy/mutation-input";
+} from "@/lib/finance/mutation-input";
 
 interface BudgetLineInput {
   categoryId: number;
@@ -130,7 +130,7 @@ export async function POST(request: Request) {
       return { budget, created };
     });
 
-    const budget = await getLegacyBudget(periodStart);
+    const budget = await getBudget(periodStart);
 
     if (!budget) {
       throw new Error("Budget summary unavailable.");

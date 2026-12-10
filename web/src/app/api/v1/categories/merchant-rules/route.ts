@@ -9,8 +9,8 @@ import {
   parseInteger,
   parseString,
   readObject,
-} from "@/lib/legacy/mutation-input";
-import { createMerchantRule } from "@/lib/legacy/merchant-rules";
+} from "@/lib/finance/mutation-input";
+import { createMerchantRule } from "@/lib/finance/merchant-rules";
 
 export async function POST(request: Request) {
   await connection();

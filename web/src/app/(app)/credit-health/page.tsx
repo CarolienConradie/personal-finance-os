@@ -1,3 +1,3 @@
-import { CreditHealthPage } from "@/components/legacy/pages/credit-health-page";
+import { CreditHealthPage } from "@/components/pages/credit-health-page";
 
 export default CreditHealthPage;

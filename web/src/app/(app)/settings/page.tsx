@@ -1,18 +1,18 @@
 import { connection } from 'next/server'
 import { CalendarCog, Database, Globe2, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react'
-import { Badge } from '@/components/legacy/ui/badge'
-import { Card, CardContent, CardHeader } from '@/components/legacy/ui/card'
-import { EmptyState } from '@/components/legacy/ui/empty-state'
-import { SavingsGoalField } from '@/components/legacy/savings-goal-field'
-import { getLegacySettings } from '@/lib/legacy-dashboard'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { EmptyState } from '@/components/ui/empty-state'
+import { SavingsGoalField } from '@/components/savings-goal-field'
+import { getSettings } from '@/lib/finance/overview'
 import { getCurrentUser } from '@/lib/auth'
-import { getLegacyBudgetSuggestion } from '@/lib/legacy/budgets'
-import { formatDate, formatMoney } from '@/lib/legacy/format'
+import { getBudgetSuggestion } from '@/lib/finance/budgets'
+import { formatDate, formatMoney } from '@/lib/finance/format'
 
 export default async function SettingsPage() {
   await connection()
   await getCurrentUser()
-  const [settings, suggestion] = await Promise.all([getLegacySettings(), getLegacyBudgetSuggestion()])
+  const [settings, suggestion] = await Promise.all([getSettings(), getBudgetSuggestion()])
 
   return (
     <div className="space-y-4">

@@ -1,6 +1,6 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import { accountBalances, getLegacyAccounts, mapAccount } from "@/lib/legacy/accounts";
+import { accountBalances, getAccounts, mapAccount } from "@/lib/finance/accounts";
 import {
   InputError,
   dataResponse,
@@ -11,7 +11,7 @@ import {
   parseInteger,
   parseString,
   readObject,
-} from "@/lib/legacy/mutation-input";
+} from "@/lib/finance/mutation-input";
 
 const accountTypes = new Set(["cheque", "savings", "credit_card", "investment", "loan", "cash"]);
 const savingsProductTypes = new Set([
@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
   const activeOnly = searchParams.get("active_only");
   const type = searchParams.get("type");
 
-  const data = await getLegacyAccounts({
+  const data = await getAccounts({
     activeOnly: activeOnly !== "false" && activeOnly !== "0",
     type: type && type !== "" ? type : null,
   });

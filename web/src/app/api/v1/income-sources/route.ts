@@ -1,13 +1,13 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import type { IncomeSource, Occurrence } from "@/lib/legacy/api";
+import type { IncomeSource, Occurrence } from "@/lib/finance/api";
 import {
   booleanParam,
   incomeKindLabel,
   toDateString,
   toMoney,
   toMoneyOrNull,
-} from "@/lib/legacy/serializers";
+} from "@/lib/finance/serializers";
 
 export async function GET(request: NextRequest) {
   await connection();

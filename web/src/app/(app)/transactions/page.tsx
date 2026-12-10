@@ -1,3 +1,3 @@
-import { TransactionsPage } from "@/components/legacy/pages/transactions-page";
+import { TransactionsPage } from "@/components/pages/transactions-page";
 
 export default TransactionsPage;

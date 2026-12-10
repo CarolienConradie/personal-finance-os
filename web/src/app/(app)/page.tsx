@@ -1,21 +1,21 @@
 import { CreditCard, Gauge, Percent, PieChart, Receipt, Wallet } from 'lucide-react'
-import { getLegacyDashboardData, getLegacyGoals } from '@/lib/legacy-dashboard'
-import { formatDate, formatMoney, formatRate, relativeDay } from '@/lib/legacy/format'
-import { AccountsPanel } from '@/components/legacy/dashboard/accounts-panel'
-import { AlertsPanel } from '@/components/legacy/dashboard/alerts-panel'
-import { BudgetUpcomingRow } from '@/components/legacy/dashboard/budget-upcoming-row'
-import { CashFlowPanel } from '@/components/legacy/dashboard/cash-flow-panel'
-import { GoalsPanel } from '@/components/legacy/dashboard/goals-panel'
-import { KpiCard } from '@/components/legacy/dashboard/kpi-card'
-import { NetWorthPanel } from '@/components/legacy/dashboard/net-worth-panel'
-import { SpendingPanel } from '@/components/legacy/dashboard/spending-panel'
-import { TfsaPanel } from '@/components/legacy/dashboard/tfsa-panel'
-import { Badge } from '@/components/legacy/ui/badge'
+import { getDashboardSummary, getGoals } from '@/lib/finance/overview'
+import { formatDate, formatMoney, formatRate, relativeDay } from '@/lib/finance/format'
+import { AccountsPanel } from '@/components/dashboard/accounts-panel'
+import { AlertsPanel } from '@/components/dashboard/alerts-panel'
+import { BudgetUpcomingRow } from '@/components/dashboard/budget-upcoming-row'
+import { CashFlowPanel } from '@/components/dashboard/cash-flow-panel'
+import { GoalsPanel } from '@/components/dashboard/goals-panel'
+import { KpiCard } from '@/components/dashboard/kpi-card'
+import { NetWorthPanel } from '@/components/dashboard/net-worth-panel'
+import { SpendingPanel } from '@/components/dashboard/spending-panel'
+import { TfsaPanel } from '@/components/dashboard/tfsa-panel'
+import { Badge } from '@/components/ui/badge'
 import { getCurrentUser } from '@/lib/auth'
 
 export default async function DashboardPage() {
   await getCurrentUser()
-  const [dashboard, goals] = await Promise.all([getLegacyDashboardData(), getLegacyGoals()])
+  const [dashboard, goals] = await Promise.all([getDashboardSummary(), getGoals()])
   const { kpis, charts, budget, upcoming, accounts, tfsa, alerts, payday, period } = dashboard
   const budgetAvailable = kpis.budget_available_minor ?? 0
   const daysLeft = Math.max(1, kpis.budget_days_left)

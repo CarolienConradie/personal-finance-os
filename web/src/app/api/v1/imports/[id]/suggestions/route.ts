@@ -1,8 +1,8 @@
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
-import { suggestCategories } from "@/lib/legacy/category-suggester";
-import { handle, json, ValidationError } from "@/lib/legacy/http";
-import { asRecord, serializeImportBatch } from "@/lib/legacy/serialize";
+import { suggestCategories } from "@/lib/finance/category-suggester";
+import { handle, json, ValidationError } from "@/lib/finance/http";
+import { asRecord, serializeImportBatch } from "@/lib/finance/serialize";
 
 function batchId(value: string): number {
   const parsed = Number(value);

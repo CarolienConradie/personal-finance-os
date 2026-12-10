@@ -8,9 +8,9 @@ import {
   parseBoolean,
   readObject,
   textResponse,
-} from "@/lib/legacy/mutation-input";
-import { parseId } from "@/lib/legacy/shared";
-import { mapTransaction } from "@/lib/legacy/transactions";
+} from "@/lib/finance/mutation-input";
+import { parseId } from "@/lib/finance/shared";
+import { mapTransaction } from "@/lib/finance/transactions";
 
 export async function PATCH(
   request: Request,
@@ -44,7 +44,7 @@ export async function PATCH(
         "exclude_from_budget",
       ) as boolean;
 
-      // Mirrors canLeaveOutOfBudget() in lib/legacy/api.ts. Only the outgoing leg of a
+      // Mirrors canLeaveOutOfBudget() in lib/finance/api.ts. Only the outgoing leg of a
       // transfer between your own accounts qualifies: real spending always belongs to
       // an envelope, and the incoming leg is never counted as spend anyway.
       if (excludeFromBudget && transaction.type !== "transfer") {

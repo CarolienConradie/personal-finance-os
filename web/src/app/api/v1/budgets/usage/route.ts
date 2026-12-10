@@ -1,6 +1,6 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { getBudgetUsage } from "@/lib/legacy/budgets";
-import { parseDateParam } from "@/lib/legacy/shared";
+import { getBudgetUsage } from "@/lib/finance/budgets";
+import { parseDateParam } from "@/lib/finance/shared";
 
 export async function GET(request: NextRequest) {
   await connection();

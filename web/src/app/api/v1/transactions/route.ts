@@ -1,6 +1,6 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import type { TransactionFilters } from "@/lib/legacy/api";
+import type { TransactionFilters } from "@/lib/finance/api";
 import {
   InputError,
   dataResponse,
@@ -10,9 +10,9 @@ import {
   parseInteger,
   parseString,
   readObject,
-} from "@/lib/legacy/mutation-input";
-import { parseId } from "@/lib/legacy/shared";
-import { getLegacyTransactions, mapTransaction } from "@/lib/legacy/transactions";
+} from "@/lib/finance/mutation-input";
+import { parseId } from "@/lib/finance/shared";
+import { getTransactions, mapTransaction } from "@/lib/finance/transactions";
 
 const transactionTypes = new Set(["income", "expense", "interest", "fee", "growth"]);
 
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
     to: searchParams.get("to") ?? undefined,
   };
 
-  return NextResponse.json(await getLegacyTransactions(request, filters));
+  return NextResponse.json(await getTransactions(request, filters));
 }
 
 export async function POST(request: Request) {

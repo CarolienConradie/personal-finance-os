@@ -1,5 +1,5 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { buildReconciliation, resolveForecastRange } from "@/lib/legacy/cashflow";
+import { buildReconciliation, resolveForecastRange } from "@/lib/finance/cashflow";
 
 export async function GET(request: NextRequest) {
   await connection();

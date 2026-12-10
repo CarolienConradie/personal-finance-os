@@ -11,10 +11,10 @@ import {
   startOfDay,
   startOfMonth,
 } from "@/lib/dates";
-import { buildForecast } from "@/lib/legacy/cashflow";
-import { nextPayday } from "@/lib/legacy/payday";
-import { countedStatuses, transferCategorySlugs } from "@/lib/legacy/shared";
-import { getLegacyBudget } from "@/lib/legacy/budgets";
+import { buildForecast } from "@/lib/finance/cashflow";
+import { nextPayday } from "@/lib/finance/payday";
+import { countedStatuses, transferCategorySlugs } from "@/lib/finance/shared";
+import { getBudget } from "@/lib/finance/budgets";
 
 function sum(values: bigint[]): bigint {
   return values.reduce((total, value) => total + value, 0n);
@@ -92,7 +92,7 @@ async function accountBalances(accounts: Array<{ id: number; openingBalanceMinor
  * refunds and for which transfers count — and quietly disagreed on every envelope.
  */
 async function getBudgetSummary(asOf: Date) {
-  const summary = await getLegacyBudget(asOf);
+  const summary = await getBudget(asOf);
   if (!summary) return null;
 
   return {

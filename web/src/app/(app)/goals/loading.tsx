@@ -1,4 +1,4 @@
-import { PanelSkeleton, Skeleton, StatSkeleton } from '@/components/legacy/ui/skeleton'
+import { PanelSkeleton, Skeleton, StatSkeleton } from '@/components/ui/skeleton'
 
 export default function Loading() {
   return (

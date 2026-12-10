@@ -1,3 +1,3 @@
-import { GoalsPage } from "@/components/legacy/pages/goals-page";
+import { GoalsPage } from "@/components/pages/goals-page";
 
 export default GoalsPage;
