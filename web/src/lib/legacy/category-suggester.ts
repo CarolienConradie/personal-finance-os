@@ -95,10 +95,34 @@ function ruleMatches(rule: RuleRecord, description: string): boolean {
   return lower.includes(pattern);
 }
 
+/**
+ * A word every past description with this merchant key must contain: the key's
+ * longest word. Normalising only lowercases, drops punctuation and long numbers, and
+ * splits, so each word of a key is a substring of any description that gives it.
+ */
+export function searchWordFor(key: string): string | null {
+  const longest = key
+    .replaceAll("%", " ")
+    .split(" ")
+    .reduce((best, word) => (word.length > best.length ? word : best), "");
+  return longest.length >= 2 ? longest : null;
+}
+
 export async function suggestCategories(
   inputs: CategorySuggestionInput[],
 ): Promise<Array<number | null>> {
   if (inputs.length === 0) return [];
+
+  // Past categorisations are only useful for merchants in this batch. This used to
+  // read the latest 5,000 categorised transactions whatever they were, which is a
+  // lot to read for one person and still missed anything older.
+  const searchWords = [
+    ...new Set(
+      inputs
+        .map((input) => searchWordFor(normalise(input.originalDescription || input.description)))
+        .filter((word): word is string => word !== null),
+    ),
+  ];
 
   const [categories, rules, history] = await Promise.all([
     prisma.category.findMany({
@@ -117,8 +141,15 @@ export async function suggestCategories(
       },
       orderBy: [{ priority: "desc" }, { id: "asc" }],
     }),
-    prisma.transaction.findMany({
-      where: { categoryId: { not: null }, deletedAt: null },
+    searchWords.length === 0 ? [] : prisma.transaction.findMany({
+      where: {
+        categoryId: { not: null },
+        deletedAt: null,
+        OR: searchWords.flatMap((word) => [
+          { description: { contains: word, mode: "insensitive" as const } },
+          { originalDescription: { contains: word, mode: "insensitive" as const } },
+        ]),
+      },
       select: {
         accountId: true,
         categoryId: true,

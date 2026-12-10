@@ -24,6 +24,8 @@ import {
   exactKey,
   limitString,
 } from "@/lib/legacy/mutations";
+import { knownImportKeys } from "@/lib/legacy/import-duplicates";
+import { pickPendingToSettle } from "@/lib/legacy/import-matching";
 
 const transactionTypes = ["income", "expense", "transfer", "interest", "fee"] as const;
 const directions = ["credit", "debit"] as const;
@@ -222,95 +224,9 @@ export async function POST(
         throw new ValidationError("Account not found.", 404);
       }
 
-      const known = {
-        hashes: new Set<string>(),
-        exact: new Set<string>(),
-        canonical: new Set<string>(),
-      };
-
-      const existingTransactions = await tx.transaction.findMany({
-        where: { accountId: account.id, deletedAt: null },
-        select: {
-          occurredOn: true,
-          description: true,
-          amountMinor: true,
-          dedupeHash: true,
-        },
-      });
-
-      // A charge that was still pending on an earlier statement comes back on a later
-      // one once it settles, often worded differently ("APPLE.COM/BILL ITUNES.COM IE"
-      // then "APPLE.COM/BILL 199.99 ZAR"). Every dedupe key is built from the
-      // description, so none of them catch it and the charge lands twice.
-      const pendingTransactions = await tx.transaction.findMany({
-        where: { accountId: account.id, deletedAt: null, status: "pending" },
-        select: { id: true, occurredOn: true, amountMinor: true },
-        orderBy: { occurredOn: "asc" },
-      });
-      const settledPendingIds = new Set<number>();
-
-      for (const transaction of existingTransactions) {
-        if (transaction.dedupeHash) {
-          known.hashes.add(transaction.dedupeHash);
-        }
-
-        known.exact.add(
-          exactKey(
-            dateKey(transaction.occurredOn),
-            Number(transaction.amountMinor),
-            transaction.description,
-          ),
-        );
-        known.canonical.add(
-          duplicateKey(
-            dateKey(transaction.occurredOn),
-            Number(transaction.amountMinor),
-            transaction.description,
-          ),
-        );
-      }
-
-      const existingRows = await tx.importRow.findMany({
-        where: {
-          status: { in: ["ready", "duplicate", "imported"] },
-          batch: {
-            accountId: account.id,
-            status: { in: ["review", "imported"] },
-            id: { not: batch.id },
-          },
-        },
-        select: {
-          parsedDate: true,
-          parsedDescription: true,
-          parsedAmountMinor: true,
-          rawData: true,
-        },
-      });
-
-      for (const row of existingRows) {
-        if (!row.parsedDate) {
-          continue;
-        }
-
-        const rawData = asRecord(row.rawData);
-        const date = dateKey(row.parsedDate);
-        const amount = Number(row.parsedAmountMinor ?? 0n);
-        const description = row.parsedDescription ?? "";
-        const hash = typeof rawData.dedupe_hash === "string"
-          ? rawData.dedupe_hash
-          : dedupeHash(account.id, date, amount, description);
-
-        known.hashes.add(hash);
-        known.exact.add(exactKey(date, amount, description));
-        known.canonical.add(duplicateKey(date, amount, description));
-      }
-
-      const seen = new Set<string>();
-      let imported = 0;
-      let duplicatesSkipped = 0;
-      let pendingSettled = 0;
-
-      for (const data of resolvedRows) {
+      // Each line's signed amount and duplicate keys, worked out once: the keys are
+      // also what the lookup below searches for.
+      const lines = resolvedRows.map((data) => {
         const row = importRowsById.get(data.id);
 
         if (!row) {
@@ -330,9 +246,43 @@ export async function POST(
 
         const description = limitString(data.description.trim(), 255);
         const occurredOn = dateKey(data.occurredOn);
-        const hash = dedupeHash(account.id, occurredOn, amount, description);
-        const exact = exactKey(occurredOn, amount, description);
-        const canonical = duplicateKey(occurredOn, amount, description);
+
+        return {
+          data,
+          row,
+          amount,
+          description,
+          hash: dedupeHash(account.id, occurredOn, amount, description),
+          exact: exactKey(occurredOn, amount, description),
+          canonical: duplicateKey(occurredOn, amount, description),
+        };
+      });
+
+      const known = await knownImportKeys(tx, {
+        accountId: account.id,
+        dates: lines.map((line) => line.data.occurredOn),
+        hashes: lines.map((line) => line.hash),
+        excludeBatchId: batch.id,
+        rowStatuses: ["ready", "duplicate", "imported"],
+      });
+
+      // A charge that was still pending on an earlier statement comes back on a later
+      // one once it settles, often worded differently ("APPLE.COM/BILL ITUNES.COM IE"
+      // then "APPLE.COM/BILL 199.99 ZAR"). Every dedupe key is built from the
+      // description, so none of them catch it and the charge lands twice.
+      const pendingTransactions = await tx.transaction.findMany({
+        where: { accountId: account.id, deletedAt: null, status: "pending" },
+        select: { id: true, occurredOn: true, amountMinor: true, description: true, originalDescription: true },
+        orderBy: { occurredOn: "asc" },
+      });
+      const settledPendingIds = new Set<number>();
+
+      const seen = new Set<string>();
+      let imported = 0;
+      let duplicatesSkipped = 0;
+      let pendingSettled = 0;
+
+      for (const { data, row, amount, description, hash, exact, canonical } of lines) {
         const reference = data.reference ?? row.parsedReference;
 
         if (
@@ -366,16 +316,17 @@ export async function POST(
         const status = importStatus(row);
 
         // Settle the pending copy of this charge rather than adding a second one.
-        // Matched on account, exact amount and a nearby date, since the description is
-        // the one thing that cannot be relied on here.
         const settling = status === "pending"
           ? undefined
-          : pendingTransactions.find(
-              (candidate) =>
-                !settledPendingIds.has(candidate.id)
-                && candidate.amountMinor === BigInt(amount)
-                && Math.abs(candidate.occurredOn.getTime() - data.occurredOn.getTime())
-                  <= 5 * 24 * 60 * 60 * 1000,
+          : pickPendingToSettle(
+              pendingTransactions,
+              {
+                occurredOn: data.occurredOn,
+                amountMinor: BigInt(amount),
+                description,
+                originalDescription: originalDescription(row),
+              },
+              settledPendingIds,
             );
 
         if (settling) {

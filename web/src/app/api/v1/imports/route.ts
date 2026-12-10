@@ -10,6 +10,7 @@ import {
   ValidationError,
 } from "@/lib/legacy/http";
 import { dedupeHash, duplicateKey, exactKey, writePrivateFile } from "@/lib/legacy/mutations";
+import { knownImportKeys } from "@/lib/legacy/import-duplicates";
 import { parseStatementBytes } from "@/lib/legacy/statement-parser";
 import { serializeImportBatch } from "@/lib/legacy/serialize";
 import {
@@ -63,65 +64,22 @@ export async function POST(request: Request) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const format = formatFor(file.name);
     const storedPath = await writePrivateFile("imports", file.name, bytes);
-    const [account, knownTransactions, knownRows] = await Promise.all([
-      prisma.account.findUnique({
-        where: { id: accountId },
-        select: { type: true },
-      }),
-      prisma.transaction.findMany({
-        where: { accountId, deletedAt: null },
-        select: { occurredOn: true, amountMinor: true, description: true, dedupeHash: true },
-      }),
-      prisma.importRow.findMany({
-        where: {
-          batch: {
-            accountId,
-            status: { in: ["review", "imported"] },
-          },
-        },
-        select: {
-          parsedDate: true,
-          parsedAmountMinor: true,
-          parsedDescription: true,
-          rawData: true,
-        },
-      }),
-    ]);
+    const account = await prisma.account.findUnique({
+      where: { id: accountId },
+      select: { type: true },
+    });
     const parsed = parseStatementBytes(bytes, format, account?.type === "credit_card");
-
-    const knownHashes = new Set(knownTransactions.map((item) => item.dedupeHash).filter((item): item is string => item !== null));
-    const knownExact = new Set(
-      knownTransactions.map((item) => exactKey(
-        dateKey(item.occurredOn),
-        Number(item.amountMinor),
-        item.description,
-      )),
-    );
-    const knownCanonical = new Set(
-      knownTransactions.map((item) => duplicateKey(
-        dateKey(item.occurredOn),
-        Number(item.amountMinor),
-        item.description,
-      )),
-    );
+    const known = await knownImportKeys(prisma, {
+      accountId,
+      dates: parsed.rows.map((row) => row.parsedDate),
+      hashes: parsed.rows.map((row) =>
+        dedupeHash(accountId, dateKey(row.parsedDate), Number(row.parsedAmountMinor), row.parsedDescription)),
+    });
+    const knownHashes = known.hashes;
+    const knownExact = known.exact;
+    const knownCanonical = known.canonical;
     const seen = new Set<string>();
     let duplicates = 0;
-
-    for (const row of knownRows) {
-      if (row.parsedDate === null) continue;
-      const key = dateKey(row.parsedDate);
-      const amount = Number(row.parsedAmountMinor ?? 0n);
-      const description = row.parsedDescription ?? "";
-      const stored = typeof row.rawData === "object" && row.rawData !== null && !Array.isArray(row.rawData)
-        ? row.rawData as Record<string, unknown>
-        : {};
-      const hash = typeof stored.dedupe_hash === "string"
-        ? stored.dedupe_hash
-        : dedupeHash(accountId, key, amount, description);
-      knownHashes.add(hash);
-      knownExact.add(exactKey(key, amount, description));
-      knownCanonical.add(duplicateKey(key, amount, description));
-    }
 
     const suggestedCategoryIds = await suggestCategories(
       parsed.rows.map((row) => ({
