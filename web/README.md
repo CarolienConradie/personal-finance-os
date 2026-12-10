@@ -36,6 +36,14 @@ The app has no tenant isolation. Never point both deployments at the same databa
 
 In production, any deployment without an explicit `FINANCE_DEPLOY_MODE=owner` is treated as demo and blocks all mutating `/api/v1` requests. The public demo also sends `x-robots-tag: noindex, nofollow`. Workspace reset is disabled over HTTP.
 
+## Demo visitors and the nightly refresh
+
+On the demo, anyone without a session is signed in to the demo account and sent to the page they asked for, so there is no login screen. `/login` still works.
+
+Every night at 00:00 UTC, Vercel calls `/api/cron/refresh-demo` (see `vercel.json`). It reloads `prisma/seed/demo-data.sql`, moves every date forward by whole months so the data's last month becomes the current one, and removes anything dated after today. Users and sessions are kept.
+
+It runs only when both locks agree: the deployment is in demo mode, and the database's settings say `demo_mode`. Seeding with `FINANCE_DEPLOY_MODE=demo` sets that flag. If the refresh answers 409, seed the demo database once more with that mode. The owner project gets the same schedule and answers 404.
+
 ## Vercel setup
 
 For each Vercel project:
@@ -44,7 +52,8 @@ For each Vercel project:
 2. Add `DATABASE_URL` (pooled Neon URL) and `DATABASE_URL_UNPOOLED` (direct Neon URL).
 3. Set the build command to `pnpm vercel-build`, which runs `prisma migrate deploy` before `next build`.
 4. Add the deployment-specific `FINANCE_DEPLOY_MODE` and account variables.
-5. Once after the first migration, run `pnpm db:seed` locally with that deployment's database URL.
+5. On the demo project only, add `CRON_SECRET`: a long random string. Vercel sends it with the nightly refresh.
+6. Once after the first migration, run `pnpm db:seed` locally with that deployment's database URL.
 
 Use a unique, strong password for each seed account. Do not commit `.env`.
 
