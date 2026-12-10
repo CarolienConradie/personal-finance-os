@@ -32,6 +32,17 @@ model Session {
   @@map("app_sessions")
 }
 
+/// Failed sign-ins, so every server instance counts the same attempts. The key is
+/// a hash of the client address and email, so neither is stored as written.
+model LoginAttempt {
+  key      String   @id
+  failures Int      @default(0)
+  resetAt  DateTime @map("reset_at")
+
+  @@index([resetAt])
+  @@map("login_attempts")
+}
+
 model Setting {
   id                      Int       @id @default(autoincrement())
   currency                String    @default("ZAR")
