@@ -63,7 +63,9 @@ Use a unique, strong password for each seed account. Do not commit `.env`.
 - `pnpm build` — production build
 - `pnpm lint` — ESLint
 - `pnpm typecheck` — TypeScript check
-- `pnpm test` — Vitest
+- `pnpm test` — unit tests (Vitest)
+- `pnpm test:db` — route and storage tests against a real Postgres. Set `TEST_DATABASE_URL` to a local database with `test` in its name: the tests empty it.
+- `pnpm test:e2e` — browser tests (Playwright) against a production build, on the same test database. Run `FINANCE_DEPLOY_MODE=owner pnpm build` first.
 - `pnpm db:migrate` — apply migrations
 - `pnpm db:seed` — import demo data and create the configured seed user
 - `pnpm db:setup` — migrate, then seed

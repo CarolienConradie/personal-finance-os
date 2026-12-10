@@ -28,7 +28,7 @@ It's made for South Africa: rand, PAYE and UIF, tax-free savings, and paydays th
 
 ## How it's built
 
-Next.js 16, React 19 and TypeScript, with Prisma on PostgreSQL (Neon) and Tailwind CSS. Tests run on Vitest.
+Next.js 16, React 19 and TypeScript, with Prisma on PostgreSQL (Neon) and Tailwind CSS. Vitest covers the logic and the API routes against a real Postgres, and Playwright clicks through the screens.
 
 - One codebase runs two ways: `owner` for my own money, and `demo` for the public copy. The server refuses every change on the demo, so it can't be edited from the browser.
 - Each request is checked against a live session in the database. Session tokens are stored hashed.

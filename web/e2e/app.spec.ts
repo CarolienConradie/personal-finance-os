@@ -1,0 +1,58 @@
+import { expect, test, type Page } from "@playwright/test";
+import { OWNER } from "./owner";
+
+async function submitSignIn(page: Page, password: string) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** Signs in and waits for the dashboard, so the session cookie is set before moving on. */
+async function signIn(page: Page) {
+  await submitSignIn(page, OWNER.password);
+  await expect(page).toHaveURL(/:\d+\/$/);
+}
+
+test("sends a signed-out visitor to sign in", async ({ page }) => {
+  await page.goto("/budget");
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test("refuses a wrong password, and offers no demo on the owner's app", async ({ page }) => {
+  await submitSignIn(page, "not-the-password");
+  await expect(page.getByText("Invalid email or password.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enter hosted demo" })).toHaveCount(0);
+});
+
+test("signs in to the dashboard and opens the other screens", async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByText("Spendable now")).toBeVisible();
+  await expect(page.getByText("Net worth").first()).toBeVisible();
+
+  for (const path of ["/budget", "/cash-flow", "/transactions", "/accounts", "/income"]) {
+    const response = await page.goto(path);
+    expect(response?.status(), path).toBe(200);
+    await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  }
+});
+
+test("imports a statement once it has been reviewed", async ({ page }) => {
+  const today = new Date().toISOString().slice(0, 10);
+  await signIn(page);
+  await page.goto("/imports");
+
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "statement.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(`Date,Description,Amount\n${today},E2E CORNER BAKERY,-42.50\n`),
+  });
+  const committed = page.waitForResponse(
+    (response) => /\/api\/v1\/imports\/\d+\/commit$/.test(response.url()) && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Import 1 row" }).click();
+  expect((await committed).status()).toBe(200);
+
+  await page.goto("/transactions");
+  await expect(page.getByText("E2E CORNER BAKERY").first()).toBeVisible();
+});

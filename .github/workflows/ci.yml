@@ -56,8 +56,8 @@ jobs:
       - run: pnpm build
         name: Build
 
-  database:
-    name: Database tests
+  database-and-browser:
+    name: Database and browser tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -98,3 +98,15 @@ jobs:
 
       - run: pnpm test:db
         name: Route and storage tests
+
+      - run: pnpm exec playwright install --with-deps chromium
+        name: Install the browser
+
+      # The sign-in page is rendered at build time, so the build needs the mode.
+      - run: pnpm build
+        name: Build
+        env:
+          FINANCE_DEPLOY_MODE: owner
+
+      - run: pnpm test:e2e
+        name: Browser tests
