@@ -24,7 +24,7 @@ export default async function SettingsPage() {
             </span>
             <div>
               <p className="font-display text-xl text-ink">Personal workspace</p>
-              <p className="mt-0.5 text-sm text-ink-muted">Single-user, local-first ledger</p>
+              <p className="mt-0.5 text-sm text-ink-muted">Single-user ledger</p>
             </div>
           </div>
           <div className="flex items-center gap-2">

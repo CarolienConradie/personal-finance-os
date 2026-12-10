@@ -100,10 +100,10 @@ export function Sidebar({ open, onClose }: SidebarProps) {
         <div className="relative border-t border-white/10 px-6 py-5">
           <div className="flex items-center gap-2 text-xs text-white/55">
             <span className="size-1.5 rounded-full bg-sage shadow-[0_0_0_4px_rgba(143,174,145,0.15)]" />
-            Local workspace
+            Personal workspace
           </div>
           <p className="mt-2 text-[0.7rem] leading-relaxed text-white/35">
-            Local-first · ZAR · No bank connection needed
+            ZAR · No bank connection needed
           </p>
           <form action={logoutAction}>
             <button

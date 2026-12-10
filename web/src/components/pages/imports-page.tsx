@@ -337,7 +337,7 @@ export function ImportsPage() {
           <CardHeader
             title="Import a bank statement"
             subtitle="Choose an account, load a statement and review every row before it touches your ledger"
-            action={<Badge tone="emerald">Local only</Badge>}
+            action={<Badge tone="emerald">Review first</Badge>}
           />
           <CardContent>
             <div className="grid gap-4 lg:grid-cols-2">
@@ -379,7 +379,7 @@ export function ImportsPage() {
                 </span>
                 <span className="mt-1 text-xs text-ink-muted">PDF, XLSX, XLS, CSV or TXT · max 20 MB</span>
                 <span className="mt-3 flex items-center gap-1.5 text-[0.68rem] text-ink-muted/70">
-                  <ShieldCheck className="size-3.5" /> Parsed on this device, never uploaded to a bank
+                  <ShieldCheck className="size-3.5" /> Stays in your workspace, never sent to a bank
                 </span>
                 <input
                   ref={inputRef}
