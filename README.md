@@ -3,112 +3,52 @@
 [![CI](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml/badge.svg)](https://github.com/CarolienConradie/personal-finance-os/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**[Open the live demo](https://personal-finance-demo-nine.vercel.app/)** — no account needed; choose *Enter hosted demo* on the sign-in screen. Synthetic data, and every change is refused server-side.
+**Know what you can spend, not just what you spent.**
 
-A personal finance dashboard and ledger built with Next.js 16, React 19, TypeScript, Prisma, Tailwind CSS, and PostgreSQL/Neon.
+I built this for myself. Spreadsheets told me what had already happened. I wanted to know what I could safely spend this week without breaking a payment that's coming. Now I use it every day. My dad loves it too, and wants to use it himself.
 
-The app tracks accounts, transactions, budgets, cash flow, income, savings, goals, imports, credit health, and reports. It also supports a hosted, read-only portfolio demo with one-click demo login.
+**[Try the demo](https://personal-finance-demo-nine.vercel.app)**: it opens straight on the dashboard. The data is made up, it moves forward every night so it's always current, and nothing you change is saved.
 
-## Project structure
+[![The dashboard](docs/screenshots/demo-dashboard.png)](docs/screenshots/demo-dashboard.png)
 
-- `web/` — Next.js application, Prisma schema, migrations, seed data, and scripts.
-- `web/prisma/` — PostgreSQL schema, migration history, and demo seed data.
-- `web/src/app/` — routes and server actions.
-- `web/src/components/` — dashboard and legacy UI components.
-- `web/src/lib/` — Prisma client, auth, sessions, dashboard calculations, and helpers.
+## What it does
 
-## Features
+- **Dashboard**: net worth, what you can still spend this month, and when the next pay lands.
+- **Budget**: a monthly plan in envelopes, checked against what you really spent.
+- **Cash flow**: your main account's balance, day by day, up to the next payday.
+- **Income**: upload a payslip PDF and it reads the gross, net, PAYE and UIF.
+- **Bank statements**: import PDF, Excel or CSV statements. Duplicates are caught, and you check every row before it's saved.
+- Also credit cards, credit score history, savings goals, a calendar of what's due, and a monthly report.
 
-- Dashboard with spendable cash, net worth, cash flow, budget, savings, goals, and account panels.
-- Monthly budgets with fixed envelopes, previous-month under/over spend, and a current-plus-past usage chart.
-- Ledger pages for accounts, transactions, budgets, income, cash flow, savings, credit cards, credit health, goals, imports, calendar, reports, and settings.
-- Payslip PDF rereading, CSV/TXT imports with dedupe and category suggestions, and scheduled/inferred cash-flow reminders.
-- Server-side sessions with hashed session IDs.
-- One-click demo login for the public read-only deployment.
-- Server-enforced read-only mode that blocks mutating `/api/v1` requests.
-- Prisma-backed PostgreSQL persistence with a Neon serverless adapter.
+It's made for South Africa: rand, PAYE and UIF, tax-free savings, and paydays that move when the 25th is a public holiday.
 
-## Screenshots
+| Budget | Cash flow | Income and payslips |
+| --- | --- | --- |
+| [<img src="docs/screenshots/demo-budget.png" alt="Budget">](docs/screenshots/demo-budget.png) | [<img src="docs/screenshots/demo-cash-flow.png" alt="Cash flow">](docs/screenshots/demo-cash-flow.png) | [<img src="docs/screenshots/demo-income.png" alt="Income and payslips">](docs/screenshots/demo-income.png) |
 
-From the hosted read-only demo workspace. The demo uses synthetic data and blocks all changes.
+## How it's built
 
-| Login | Dashboard |
-| --- | --- |
-| [<img src="docs/screenshots/demo-login.png" alt="Demo login" width="640">](docs/screenshots/demo-login.png) | [<img src="docs/screenshots/demo-dashboard.png" alt="Demo dashboard" width="640">](docs/screenshots/demo-dashboard.png) |
+Next.js 16, React 19 and TypeScript, with Prisma on PostgreSQL (Neon) and Tailwind CSS. Tests run on Vitest.
 
-| Budget | Cash flow |
-| --- | --- |
-| [<img src="docs/screenshots/demo-budget.png" alt="Demo budget" width="640">](docs/screenshots/demo-budget.png) | [<img src="docs/screenshots/demo-cash-flow.png" alt="Demo cash flow" width="640">](docs/screenshots/demo-cash-flow.png) |
+- One codebase runs two ways: `owner` for my own money, and `demo` for the public copy. The server refuses every change on the demo, so it can't be edited from the browser.
+- Each request is checked against a live session in the database. Session tokens are stored hashed.
+- The demo refreshes its own data each night ([`web/src/lib/demo-refresh.ts`](web/src/lib/demo-refresh.ts)).
 
-| Calendar & reminders |
-| --- |
-| [<img src="docs/screenshots/demo-calendar.png" alt="Demo calendar and reminders" width="640">](docs/screenshots/demo-calendar.png) |
+## Run it yourself
 
-## Quick start
-
-Requires Node.js 20.19+ and pnpm 9.12+.
+You need Node.js 20.19+, pnpm 9.12+ and a PostgreSQL database.
 
 ```bash
 cd web
-cp .env.example .env
-# Set DATABASE_URL and DATABASE_URL_UNPOOLED in .env (install runs prisma generate, which needs them)
+cp .env.example .env   # then add DATABASE_URL and DATABASE_URL_UNPOOLED
 pnpm install
-pnpm db:migrate
-pnpm db:seed
+pnpm db:setup          # create the tables and load the demo data
 pnpm dev
 ```
 
-Open `http://localhost:3000`. Do not use `http://127.0.0.1:3000`; Next 16 dev assets and HMR fail on the loopback IP.
+Open http://localhost:3000. Use `localhost`, not `127.0.0.1`.
 
-The old SQLite database is no longer the runtime source of truth. Demo data lives in `web/prisma/seed/demo-data.sql` and is imported into PostgreSQL by `pnpm db:seed`.
-
-## Environment
-
-Key variables are documented in `web/.env.example`:
-
-- `DATABASE_URL` — pooled Neon connection string.
-- `DATABASE_URL_UNPOOLED` — direct Neon connection string, preferred for migrations and seed scripts.
-- `FINANCE_DEPLOY_MODE` — `owner` or `demo`.
-- `FINANCE_OWNER_EMAIL`, `FINANCE_OWNER_PASSWORD`, `FINANCE_OWNER_NAME` — owner seed account.
-- `FINANCE_DEMO_EMAIL`, `FINANCE_DEMO_PASSWORD`, `FINANCE_DEMO_NAME` — public demo seed account.
-
-Never commit `.env` or real database credentials.
-
-## Deployment
-
-Use two separate Vercel projects and two separate Neon databases:
-
-| Deployment | Mode | Access |
-| --- | --- | --- |
-| Owner | `FINANCE_DEPLOY_MODE=owner` | Private, unpublicised URL |
-| Portfolio demo | `FINANCE_DEPLOY_MODE=demo` | Public URL, read-only |
-
-The app has no tenant isolation. Never point both deployments at the same database.
-
-In production, any deployment without an explicit `owner` mode is treated as demo and blocks all mutating `/api/v1` requests. The demo deployment also sends `x-robots-tag: noindex, nofollow`. Workspace reset is disabled over HTTP.
-
-For each Vercel project, set the root directory to `web`, add the database and deployment variables, and use this build command:
-
-```bash
-pnpm vercel-build
-```
-
-After the first migration, run `pnpm db:seed` locally against that deployment's database once. See `web/README.md` for the detailed deployment checklist.
-
-## Commands
-
-Run these from `web/`:
-
-- `pnpm dev` — start the dev server.
-- `pnpm build` — production build.
-- `pnpm start` — start the production server.
-- `pnpm lint` — ESLint.
-- `pnpm typecheck` — TypeScript check.
-- `pnpm test` — Vitest.
-- `pnpm db:migrate` — apply migrations.
-- `pnpm db:seed` — import demo data and create the configured seed user.
-- `pnpm db:setup` — migrate, then seed.
-- `pnpm db:user` — create or update a user with `FINANCE_PASSWORD`.
+Every setting and the deployment steps are in [web/README.md](web/README.md).
 
 ## License
 
