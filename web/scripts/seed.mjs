@@ -2,7 +2,7 @@ import "dotenv/config";
 import { randomBytes, scryptSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { neon } from "@neondatabase/serverless";
+import { connect } from "./sql-client.mjs";
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString("hex");
@@ -29,7 +29,7 @@ if (password.length < 8) {
   throw new Error(`Set ${prefix}_PASSWORD to at least 8 characters`);
 }
 
-const sql = neon(connectionString);
+const sql = await connect(connectionString);
 const [userCount] = await sql`SELECT COUNT(*)::int AS "count" FROM "users"`;
 const [settingsCount] = await sql`SELECT COUNT(*)::int AS "count" FROM "settings"`;
 if (userCount.count > 0 || settingsCount.count > 0) {
@@ -99,3 +99,5 @@ console.log(
     ? `Demo dates left as written (reference month ${SEED_REFERENCE_MONTH})`
     : `Demo dates moved ${shift} month(s) forward from ${SEED_REFERENCE_MONTH}`,
 );
+
+await sql.end();

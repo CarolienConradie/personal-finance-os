@@ -2,7 +2,7 @@ import "dotenv/config";
 import { randomBytes, scryptSync } from "node:crypto";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { neon } from "@neondatabase/serverless";
+import { connect } from "./sql-client.mjs";
 
 function hashPassword(password) {
   const salt = randomBytes(16).toString("hex");
@@ -16,7 +16,7 @@ if (!connectionString) {
   throw new Error("Set DATABASE_URL or DATABASE_URL_UNPOOLED");
 }
 
-const sql = neon(connectionString);
+const sql = await connect(connectionString);
 const emailArg = process.argv.slice(2).find((arg) => arg.includes("@"));
 const rl = readline.createInterface({ input, output });
 const email = (emailArg ?? (await rl.question("Email: "))).trim().toLowerCase();
@@ -44,3 +44,5 @@ const [user] = await sql`
 `;
 
 console.log(`User ready: ${user.email} (${user.name})`);
+
+await sql.end();
