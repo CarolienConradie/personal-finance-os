@@ -5,11 +5,13 @@ import { Card, CardContent, CardHeader } from '@/components/legacy/ui/card'
 import { EmptyState } from '@/components/legacy/ui/empty-state'
 import { SavingsGoalField } from '@/components/legacy/savings-goal-field'
 import { getLegacySettings } from '@/lib/legacy-dashboard'
+import { getCurrentUser } from '@/lib/auth'
 import { getLegacyBudgetSuggestion } from '@/lib/legacy/budgets'
 import { formatDate, formatMoney } from '@/lib/legacy/format'
 
 export default async function SettingsPage() {
   await connection()
+  await getCurrentUser()
   const [settings, suggestion] = await Promise.all([getLegacySettings(), getLegacyBudgetSuggestion()])
 
   return (

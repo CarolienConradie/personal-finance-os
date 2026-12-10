@@ -11,8 +11,10 @@ import { NetWorthPanel } from '@/components/legacy/dashboard/net-worth-panel'
 import { SpendingPanel } from '@/components/legacy/dashboard/spending-panel'
 import { TfsaPanel } from '@/components/legacy/dashboard/tfsa-panel'
 import { Badge } from '@/components/legacy/ui/badge'
+import { getCurrentUser } from '@/lib/auth'
 
 export default async function DashboardPage() {
+  await getCurrentUser()
   const [dashboard, goals] = await Promise.all([getLegacyDashboardData(), getLegacyGoals()])
   const { kpis, charts, budget, upcoming, accounts, tfsa, alerts, payday, period } = dashboard
   const budgetAvailable = kpis.budget_available_minor ?? 0

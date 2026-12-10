@@ -1,18 +1,11 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { SESSION_COOKIE, SESSION_DURATION_SECONDS } from "@/lib/auth-constants";
 import { prisma } from "@/lib/db";
+import { findSessionUser, hashSessionToken as hashToken, type SessionUser } from "@/lib/session-store";
 
-export type SessionUser = {
-  id: number;
-  name: string;
-  email: string;
-};
-
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
+export type { SessionUser };
 
 export async function createSession(userId: number): Promise<void> {
   const token = randomBytes(32).toString("base64url");
@@ -48,22 +41,5 @@ export async function destroySession(): Promise<void> {
 
 export async function getSessionUser(): Promise<SessionUser | null> {
   const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token) {
-    return null;
-  }
-
-  const session = await prisma.session.findUnique({
-    where: { id: hashToken(token) },
-    include: { user: true },
-  });
-  if (!session || session.expiresAt <= new Date()) {
-    return null;
-  }
-
-  return {
-    id: session.user.id,
-    name: session.user.name,
-    email: session.user.email,
-  };
+  return findSessionUser(jar.get(SESSION_COOKIE)?.value);
 }

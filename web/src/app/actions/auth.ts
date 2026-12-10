@@ -85,7 +85,7 @@ export async function demoLoginAction(): Promise<void> {
     redirect("/login");
   }
 
-  await prisma.session.deleteMany({ where: { userId: user.id } });
+  // Everyone shares the demo account, so this must not end anyone else's session.
   await createSession(user.id);
   redirect("/");
 }
