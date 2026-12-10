@@ -27,8 +27,8 @@ export default async function DashboardPage() {
     : budgetAvailable > 0
       ? `${daysLeft} ${dayWord} left in ${month} — about ${formatMoney(perDay)} a day`
       : `${daysLeft} ${dayWord} left in ${month}, and the budget is already spent`
-  const spendableBreakdown = kpis.total_liabilities_minor > 0
-    ? `${formatMoney(kpis.liquid_minor)} liquid − ${formatMoney(kpis.total_liabilities_minor)} owed`
+  const spendableBreakdown = kpis.owed_minor > 0
+    ? `${formatMoney(kpis.liquid_minor)} liquid − ${formatMoney(kpis.owed_minor)} owed`
     : `${formatMoney(kpis.liquid_minor)} liquid · nothing owed`
   const spendableCards = [
     {

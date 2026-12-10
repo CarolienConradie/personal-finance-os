@@ -328,6 +328,35 @@ export function monthOutgoings(
   return { spentMinor: spent < 0n ? 0n : spent, paidOutMinor: paidOut };
 }
 
+/**
+ * Assets, liabilities and net worth over the accounts marked "include in net worth".
+ *
+ * A card or loan counts what is owed as a liability. A card paid beyond its balance
+ * is in credit, so that money counts as an asset instead.
+ */
+export function netWorthTotals(
+  accounts: Array<{ id: number; type: string; includeInNetWorth: boolean }>,
+  balances: Map<number, bigint>,
+) {
+  let assetsMinor = 0n;
+  let liabilitiesMinor = 0n;
+
+  for (const account of accounts) {
+    if (!account.includeInNetWorth) continue;
+    const balance = balances.get(account.id) ?? 0n;
+    if (account.type === "credit_card" || account.type === "loan") {
+      if (balance < 0n) liabilitiesMinor += -balance;
+      else if (account.type === "credit_card") assetsMinor += balance;
+      continue;
+    }
+    if (netWorthAssetTypes.has(account.type)) assetsMinor += balance;
+  }
+
+  return { assetsMinor, liabilitiesMinor, netWorthMinor: assetsMinor - liabilitiesMinor };
+}
+
+const netWorthAssetTypes = new Set(["cheque", "cash", "savings", "investment"]);
+
 export async function getDashboardData(asOf?: Date) {
   await connection();
   const today = startOfDay(asOf ?? new Date());
@@ -513,9 +542,14 @@ export async function getDashboardData(asOf?: Date) {
     if (account.type === "credit_card") creditCardCredit += balance;
   }
 
-  const totalAssets = sumType(["cheque", "cash", "savings", "investment"]) + creditCardCredit;
+  // Everything you owe, on every card and loan. Spendable now takes all of it off your
+  // cash, whether or not an account counts towards net worth.
   const liabilities = owedLiabilities;
   const creditCardOutstanding = creditCardOwed;
+  // Net worth, and the assets and liabilities shown under it, leave out any account
+  // marked not to count. They used to add up every account, so unticking one changed
+  // nothing.
+  const netWorth = netWorthTotals(accounts, balances);
 
   const incomeReceivedRaw = sum(
     mtdTransactions
@@ -678,11 +712,12 @@ export async function getDashboardData(asOf?: Date) {
       cashMinor: bankBalance,
       savingsMinor: savings,
       investmentsMinor: investments,
-      totalAssetsMinor: totalAssets,
+      totalAssetsMinor: netWorth.assetsMinor,
       creditCardOutstandingMinor: creditCardOutstanding,
       creditCardCreditMinor: creditCardCredit,
-      totalLiabilitiesMinor: liabilities,
-      netWorthMinor: totalAssets - liabilities,
+      totalLiabilitiesMinor: netWorth.liabilitiesMinor,
+      owedMinor: liabilities,
+      netWorthMinor: netWorth.netWorthMinor,
       incomeExpectedMinor: incomeExpected,
       incomeReceivedMinor: incomeReceived,
       expensesMinor: outgoings.spentMinor + outgoings.paidOutMinor,

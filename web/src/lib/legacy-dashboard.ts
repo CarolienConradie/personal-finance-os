@@ -191,6 +191,7 @@ export async function getLegacyDashboardData(): Promise<DashboardData> {
       credit_card_outstanding_minor: toMoney(data.kpis.creditCardOutstandingMinor),
       credit_card_credit_minor: toMoney(data.kpis.creditCardCreditMinor),
       total_liabilities_minor: toMoney(data.kpis.totalLiabilitiesMinor),
+      owed_minor: toMoney(data.kpis.owedMinor),
       net_worth_minor: toMoney(data.kpis.netWorthMinor),
       income_expected_minor: toMoney(data.kpis.incomeExpectedMinor),
       income_received_minor: toMoney(data.kpis.incomeReceivedMinor),

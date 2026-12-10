@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthOutgoings } from "@/lib/dashboard";
+import { monthOutgoings, netWorthTotals } from "@/lib/dashboard";
 
 const cheque = 1;
 const savings = 2;
@@ -79,5 +79,33 @@ describe("monthOutgoings", () => {
 
   it("does not let refunds make spending negative", () => {
     expect(monthOutgoings([row("expense", 20000n, card)], []).spentMinor).toBe(0n);
+  });
+});
+
+describe("netWorthTotals", () => {
+  const account = (id: number, type: string, includeInNetWorth = true) => ({ id, type, includeInNetWorth });
+
+  it("adds assets and takes off what is owed", () => {
+    const totals = netWorthTotals(
+      [account(1, "cheque"), account(2, "savings"), account(3, "credit_card")],
+      new Map([[1, 10_000n], [2, 5_000n], [3, -2_000n]]),
+    );
+    expect(totals).toEqual({ assetsMinor: 15_000n, liabilitiesMinor: 2_000n, netWorthMinor: 13_000n });
+  });
+
+  it("leaves out an account marked not to count", () => {
+    const accounts = [account(1, "cheque"), account(2, "investment", false), account(3, "loan", false)];
+    const balances = new Map([[1, 10_000n], [2, 50_000n], [3, -30_000n]]);
+
+    expect(netWorthTotals(accounts, balances)).toEqual({
+      assetsMinor: 10_000n,
+      liabilitiesMinor: 0n,
+      netWorthMinor: 10_000n,
+    });
+  });
+
+  it("counts a card in credit as an asset", () => {
+    const totals = netWorthTotals([account(1, "credit_card")], new Map([[1, 700n]]));
+    expect(totals).toEqual({ assetsMinor: 700n, liabilitiesMinor: 0n, netWorthMinor: 700n });
   });
 });

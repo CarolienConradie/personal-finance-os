@@ -29,7 +29,7 @@ export function NetWorthPanel({ kpis, series, asOf }: NetWorthPanelProps) {
           <p className="mt-3 font-display text-[2.9rem] leading-none tracking-tight text-ink tnum sm:text-[3.4rem]">
             {formatMoney(kpis.net_worth_minor)}
           </p>
-          <p className="mt-2 text-xs text-ink-muted">Across every account, as of {asOf}</p>
+          <p className="mt-2 text-xs text-ink-muted">Across the accounts you count, as of {asOf}</p>
         </div>
 
         <div className="flex flex-col items-start gap-2 sm:items-end">
@@ -106,9 +106,9 @@ export function NetWorthPanel({ kpis, series, asOf }: NetWorthPanelProps) {
 
 function Breakdown({ label, value }: { label: string; value: number }) {
   return (
-    <div>
+    <div className="min-w-0">
       <p className="text-[0.65rem] uppercase tracking-[0.16em] text-ink-muted/60">{label}</p>
-      <p className="mt-1 font-display text-xl text-ink tnum">{formatMoney(value)}</p>
+      <p className="mt-1 font-display text-base text-ink tnum sm:text-xl">{formatMoney(value)}</p>
     </div>
   )
 }

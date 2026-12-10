@@ -20,11 +20,15 @@ export interface Kpis {
   cash_minor: Money
   savings_minor: Money
   investments_minor: Money
+  /** Assets of the accounts that count towards net worth. */
   total_assets_minor: Money
   credit_card_outstanding_minor: Money
   /** Amount your cards are in credit by (you paid more than you owed). Always >= 0. */
   credit_card_credit_minor: Money
+  /** Owed on the cards and loans that count towards net worth. */
   total_liabilities_minor: Money
+  /** Owed on every card and loan, whether or not it counts towards net worth. */
+  owed_minor: Money
   net_worth_minor: Money
   income_expected_minor: Money
   income_received_minor: Money
