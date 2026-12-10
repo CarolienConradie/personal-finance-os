@@ -1,5 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { resolveStoredPath } from "@/lib/legacy/mutations";
+import { readPrivateFile } from "@/lib/legacy/mutations";
 
 
 const MONTHS: Record<string, number> = {
@@ -351,8 +350,7 @@ export async function parsePayslipBytes(bytes: Uint8Array): Promise<ParsedPaysli
 }
 
 export async function parseStoredPayslip(storedPath: string): Promise<ParsedPayslip> {
-  const bytes = await readFile(resolveStoredPath(storedPath));
-  return parsePayslipBytes(new Uint8Array(bytes));
+  return parsePayslipBytes(await readPrivateFile(storedPath));
 }
 
 export function payslipDataFromParse(parsed: ParsedPayslip) {

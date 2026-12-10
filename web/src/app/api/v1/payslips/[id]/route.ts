@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { startOfDay } from "@/lib/dates";
 import { handle, json, noContent, ValidationError } from "@/lib/legacy/http";
-import { deletePrivateFile, nextExpectedDate } from "@/lib/legacy/mutations";
+import { deletePrivateFile, nextExpectedDate, StoredFileMissingError } from "@/lib/legacy/mutations";
 import {
   failedPayslipParse,
   parseStoredPayslip,
@@ -42,6 +42,12 @@ export async function POST(
     try {
       parsed = await parseStoredPayslip(existing.storedPath);
     } catch (error) {
+      if (error instanceof StoredFileMissingError) {
+        throw new ValidationError(
+          "The original file for this payslip is no longer stored. Upload it again to read it.",
+          409,
+        );
+      }
       console.error("Payslip re-parse failed", { payslipId: existing.id, error });
       parsed = failedPayslipParse("Could not read text from this PDF. Check the file and try again.");
     }

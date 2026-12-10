@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "@/lib/db";
 import {
@@ -211,6 +211,11 @@ export function todayKey(): string {
   return dateKey(new Date());
 }
 
+/**
+ * Where uploads were saved before they moved into the database. Only read now, so
+ * a payslip uploaded before the move can still be read again on the machine that
+ * saved it.
+ */
 export function privateStorageRoot(): string {
   if (process.env.VERCEL) {
     return path.join("/tmp", "finance-storage", "private");
@@ -235,25 +240,62 @@ function safeFilename(filename: string): string {
   return base === "" ? "upload" : base;
 }
 
+/**
+ * Saves an upload and returns the path it is kept under.
+ *
+ * Uploads used to be written to disk, which on Vercel meant /tmp: each instance has
+ * its own, and it does not last, so reading a payslip again later failed on a fresh
+ * instance. The database is the one store every instance shares.
+ */
 export async function writePrivateFile(
   folder: string,
   filename: string,
   bytes: Uint8Array,
 ): Promise<string> {
-  const storedName = `${randomUUID()}-${safeFilename(filename)}`;
-  const relativePath = `${folder}/${storedName}`;
-  const target = resolveStoredPath(relativePath);
+  const relativePath = `${folder}/${randomUUID()}-${safeFilename(filename)}`;
+  resolveStoredPath(relativePath);
 
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, bytes);
+  await prisma.storedFile.create({
+    data: { path: relativePath, bytes: new Uint8Array(bytes) },
+  });
 
   return relativePath;
+}
+
+export class StoredFileMissingError extends Error {
+  constructor(relativePath: string) {
+    super(`No stored file at ${relativePath}.`);
+    this.name = "StoredFileMissingError";
+  }
+}
+
+/** The bytes of an upload: from the database, or from disk for one saved before the move. */
+export async function readPrivateFile(relativePath: string): Promise<Uint8Array> {
+  const stored = await prisma.storedFile.findUnique({
+    where: { path: relativePath },
+    select: { bytes: true },
+  });
+
+  if (stored) {
+    return new Uint8Array(stored.bytes);
+  }
+
+  try {
+    return new Uint8Array(await readFile(resolveStoredPath(relativePath)));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new StoredFileMissingError(relativePath);
+    }
+    throw error;
+  }
 }
 
 export async function deletePrivateFile(relativePath: string | null): Promise<void> {
   if (!relativePath) {
     return;
   }
+
+  await prisma.storedFile.deleteMany({ where: { path: relativePath } });
 
   try {
     await unlink(resolveStoredPath(relativePath));

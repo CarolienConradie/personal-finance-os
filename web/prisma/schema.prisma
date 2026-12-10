@@ -606,6 +606,16 @@ model Payslip {
   @@map("payslips")
 }
 
+/// Uploaded statements and payslips. Kept in the database because a serverless
+/// instance's disk is its own and does not last.
+model StoredFile {
+  path      String   @id
+  bytes     Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("stored_files")
+}
+
 model DismissedMerchant {
   id        Int       @id @default(autoincrement())
   pattern   String    @unique

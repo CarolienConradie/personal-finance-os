@@ -80,9 +80,9 @@ export default async function SettingsPage() {
         </Card>
 
         <Card>
-          <CardHeader title="Data" subtitle="Local SQLite ledger" />
+          <CardHeader title="Data" subtitle="Where your ledger lives" />
           <CardContent className="pt-1">
-            <Row icon={Database} label="Storage" value="SQLite · prisma/dev.db" />
+            <Row icon={Database} label="Storage" value="PostgreSQL · uploads kept in the database" />
             <Row icon={Database} label="Runtime" value="Next.js · server components" />
             <Row icon={UserRound} label="Access" value="Email and password" />
           </CardContent>
