@@ -243,8 +243,16 @@ function parseTable(rows: string[][], liability: boolean): ParsedStatement {
   const parsedRows: ParsedStatementRow[] = [];
   let previousBalance: number | null = null;
   let rowNumber = 0;
+  const bodyRows = rows.slice(header.index + 1);
+  const amountColumn = header.columns.amount;
+  // A file that marks money out with a minus sign (Discovery's card export does)
+  // means a bare number is money in, such as a refund, so the description is
+  // only a clue when every amount in the file is unsigned.
+  const signedAmounts = amountColumn !== undefined
+    && bodyRows.some((row) => parseDate(row[header.columns.date ?? -1] ?? "") !== null
+      && explicitSign(row[amountColumn] ?? "") === -1);
 
-  for (const row of rows.slice(header.index + 1)) {
+  for (const row of bodyRows) {
     const dateValue = header.columns.date === undefined ? "" : row[header.columns.date] ?? "";
     const parsedDate = parseDate(dateValue);
     if (!parsedDate) continue;
@@ -268,7 +276,7 @@ function parseTable(rows: string[][], liability: boolean): ParsedStatement {
     if (header.columns.amount !== undefined) {
       const raw = row[header.columns.amount] ?? "";
       amount = parseMoney(raw) ?? 0;
-      sign = explicitSign(raw);
+      sign = explicitSign(raw) ?? (signedAmounts && amount !== 0 ? 1 : null);
     } else {
       const debit = Math.abs(parseMoney(header.columns.debit === undefined ? null : row[header.columns.debit]) ?? 0);
       const credit = Math.abs(parseMoney(header.columns.credit === undefined ? null : row[header.columns.credit]) ?? 0);
