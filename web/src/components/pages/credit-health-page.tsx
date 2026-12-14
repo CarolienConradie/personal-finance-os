@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownRight, ArrowUpRight, Minus, ShieldCheck, Trash2, TrendingUp } from 'lucide-react'
+import { format, parseISO } from 'date-fns'
 import { useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { toast } from 'sonner'
@@ -26,7 +27,7 @@ const toneStyles: Record<string, string> = {
 export function CreditHealthPage() {
   const queryClient = useQueryClient()
   const [score, setScore] = useState('')
-  const [recordedOn, setRecordedOn] = useState('')
+  const [recordedOn, setRecordedOn] = useState(todayKey)
   const [notes, setNotes] = useState('')
 
   const { data, isLoading, isError } = useQuery({
@@ -35,6 +36,7 @@ export function CreditHealthPage() {
   })
 
   const credit = data?.data
+  const sameDayReading = credit?.history.find((entry) => entry.recorded_on === recordedOn) ?? null
 
   const logScore = useMutation({
     mutationFn: () =>
@@ -48,9 +50,9 @@ export function CreditHealthPage() {
         queryClient.invalidateQueries({ queryKey: ['credit-scores'] }),
         queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
       ])
-      toast.success('Credit score logged')
       setScore('')
       setNotes('')
+      setRecordedOn(todayKey())
     },
     onError: () => toast.error('Could not save the score. Use a number between 0 and 740.'),
   })
@@ -77,9 +79,10 @@ export function CreditHealthPage() {
   }
 
   const latest = credit.latest
+  // Plot each reading at its real date, so gaps between checks show as gaps.
   const history = credit.history.map((entry) => ({
     ...entry,
-    label: formatDate(entry.recorded_on, 'MMM yy'),
+    time: parseISO(entry.recorded_on).getTime(),
   }))
   const activeBand = latest ? credit.bands.find((band) => band.key === latest.band) : null
 
@@ -136,11 +139,23 @@ export function CreditHealthPage() {
                 <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 600, height: 280 }}>
                   <LineChart data={history} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} stroke="#e3ddd0" strokeDasharray="3 3" />
-                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={axisTickStyle} dy={8} />
+                    <XAxis
+                      dataKey="time"
+                      type="number"
+                      scale="time"
+                      domain={['dataMin', 'dataMax']}
+                      tickFormatter={(time: number) => format(time, 'd MMM')}
+                      padding={{ left: 16, right: 16 }}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={axisTickStyle}
+                      dy={8}
+                    />
                     <YAxis domain={[0, 740]} axisLine={false} tickLine={false} tick={axisTickStyle} width={36} />
                     <Tooltip
                       contentStyle={chartTooltipStyle}
                       labelStyle={chartTooltipLabelStyle}
+                      labelFormatter={(time) => format(Number(time), 'd MMM yyyy')}
                       formatter={(value) => [`${Number(value)} / 740`, 'Score']}
                     />
                     <Line
@@ -167,7 +182,9 @@ export function CreditHealthPage() {
                 className="space-y-4"
                 onSubmit={(event) => {
                   event.preventDefault()
-                  logScore.mutate()
+                  // Decided before saving: once the list reloads, the new reading is a same-day match too.
+                  const message = sameDayReading ? 'Reading replaced' : 'Credit score logged'
+                  logScore.mutate(undefined, { onSuccess: () => toast.success(message) })
                 }}
               >
                 <Field label="Score" hint="Experian Sigma is scored out of 740.">
@@ -179,14 +196,29 @@ export function CreditHealthPage() {
                     required
                   />
                 </Field>
-                <Field label="Date checked">
-                  <Input type="date" value={recordedOn} onChange={(event) => setRecordedOn(event.target.value)} required />
+                <Field
+                  label="Date checked"
+                  hint={
+                    sameDayReading ? (
+                      <span className="text-terracotta">
+                        You already logged {sameDayReading.score} on this day. Saving replaces it.
+                      </span>
+                    ) : null
+                  }
+                >
+                  <Input
+                    type="date"
+                    value={recordedOn}
+                    max={todayKey()}
+                    onChange={(event) => setRecordedOn(event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Note (optional)">
                   <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="min-h-20" placeholder="What changed?" />
                 </Field>
                 <Button type="submit" className="w-full" disabled={logScore.isPending || Number(score) > 740}>
-                  {logScore.isPending ? 'Saving…' : 'Save reading'}
+                  {logScore.isPending ? 'Saving…' : sameDayReading ? 'Replace reading' : 'Save reading'}
                 </Button>
               </form>
             </CardContent>
@@ -242,6 +274,10 @@ export function CreditHealthPage() {
       </Card>
     </div>
   )
+}
+
+function todayKey() {
+  return format(new Date(), 'yyyy-MM-dd')
 }
 
 function BandRow({ band, active }: { band: CreditScoreBand; active: boolean }) {
