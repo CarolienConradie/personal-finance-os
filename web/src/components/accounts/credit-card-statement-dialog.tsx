@@ -2,13 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Select } from '@/components/ui/form'
 import { api, type Account } from '@/lib/finance/api'
-import { parseRandInput, randInputValue } from '@/lib/finance/format'
+import { formatMoney, parseRandInput, randInputValue } from '@/lib/finance/format'
 
 interface CreditCardStatementDialogProps {
   account: Account
@@ -33,6 +33,9 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
     queryFn: () => api.accounts(),
   })
   const paymentAccounts = accountsData?.data.filter((item) => item.type !== 'credit_card') ?? []
+  const unreadableAmount = [creditLimit, statementBalance, minimumPayment].some(
+    (value) => value.trim() !== '' && parseRandInput(value) === null,
+  )
 
   const save = useMutation({
     mutationFn: () =>
@@ -91,7 +94,7 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
             <Button variant="ghost" onClick={() => setOpen(false)} disabled={save.isPending}>
               Cancel
             </Button>
-            <Button type="submit" form="credit-card-statement-form" disabled={save.isPending}>
+            <Button type="submit" form="credit-card-statement-form" disabled={save.isPending || unreadableAmount}>
               {save.isPending ? 'Saving…' : 'Save statement'}
             </Button>
           </>
@@ -102,10 +105,11 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
           className="grid gap-4 sm:grid-cols-2"
           onSubmit={(event) => {
             event.preventDefault()
+            if (unreadableAmount) return
             save.mutate()
           }}
         >
-          <Field label="Credit limit" hint="Total approved limit on the card.">
+          <Field label="Credit limit" hint={amountHint(creditLimit, 'Total approved limit on the card.')}>
             <Input
               value={creditLimit}
               onChange={(event) => setCreditLimit(event.target.value)}
@@ -113,7 +117,7 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
               inputMode="decimal"
             />
           </Field>
-          <Field label="Statement balance">
+          <Field label="Statement balance" hint={amountHint(statementBalance)}>
             <Input
               value={statementBalance}
               onChange={(event) => setStatementBalance(event.target.value)}
@@ -121,7 +125,7 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
               inputMode="decimal"
             />
           </Field>
-          <Field label="Minimum payment">
+          <Field label="Minimum payment" hint={amountHint(minimumPayment)}>
             <Input
               value={minimumPayment}
               onChange={(event) => setMinimumPayment(event.target.value)}
@@ -177,4 +181,17 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
       </Dialog>
     </>
   )
+}
+
+// Echoes back how an amount will be saved, so "50 000,00" and "50,000.00" both
+// visibly read as R50 000 and a typo is caught before it reaches the card.
+function amountHint(value: string, fallback?: string): ReactNode {
+  if (value.trim() === '') return fallback ?? null
+
+  const minor = parseRandInput(value)
+  if (minor === null) {
+    return <span className="text-terracotta">Can&apos;t read this amount. Use digits, like <span className="whitespace-nowrap">50 000,00</span>.</span>
+  }
+
+  return `Saves as ${formatMoney(minor, { decimals: 2 })}`
 }

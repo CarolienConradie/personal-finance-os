@@ -83,13 +83,28 @@ export function initials(value: string) {
     .join('')
 }
 
+// Accepts both "53,000.00" and the South African "53 000,00" (the way the app
+// itself shows money, and what a phone's decimal keypad types in this region).
+// A comma or dot followed by one or two digits at the end is the decimal mark;
+// any other comma or dot groups thousands.
 export function parseRandInput(value: string): number | null {
-  const normalised = value.replace(/[R\s,]/g, '').trim()
+  const compact = value.replace(/[R\s]/gi, '')
+  const match = /^(-?)([\d.,]+)$/.exec(compact)
 
-  if (!normalised) return null
+  if (!match) return null
 
-  const amount = Number(normalised)
-  return Number.isFinite(amount) ? Math.round(amount * 100) : null
+  const [, sign, digits] = match
+  const decimal = /[.,](\d{1,2})$/.exec(digits)
+  const whole = decimal ? digits.slice(0, decimal.index) : digits
+  const groups = whole.split(/[.,]/)
+
+  if (groups.some((group) => group === '')) return null
+  if (groups.length > 1 && groups.slice(1).some((group) => group.length !== 3)) return null
+
+  const cents = Number(groups.join('')) * 100 + Number((decimal?.[1] ?? '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(cents)) return null
+
+  return sign ? -cents : cents
 }
 
 export function randInputValue(minor: number | null | undefined): string {
