@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CreditCard, Landmark, LineChart, Pencil, PiggyBank, Trash2, Wallet, type LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -249,12 +249,19 @@ function AccountEditDialog({
   const [active, setActive] = useState(account.is_active)
   const [productType, setProductType] = useState(account.savings_detail?.product_type ?? 'other')
   const [rate, setRate] = useState(String((account.savings_detail?.interest_rate_bps ?? 0) / 100))
-  const [balanceInput, setBalanceInput] = useState(randInputValue(account.balance_minor))
+  // Cards and loans are edited as the amount owed, the number the bank shows,
+  // and stored as a negative balance. A minus means the account is in credit.
+  const isLiability = liabilityTypes.has(account.type)
+  const [balanceInput, setBalanceInput] = useState(
+    randInputValue(isLiability ? -account.balance_minor : account.balance_minor),
+  )
+  const typedMinor = parseRandInput(balanceInput)
+  const balanceMinor = typedMinor === null ? null : isLiability ? -typedMinor : typedMinor
+  const unreadableBalance = balanceInput.trim() !== '' && typedMinor === null
   const isSavings = account.type === 'savings' || account.type === 'investment'
   const save = useMutation({
     mutationFn: () => {
       const percentage = Number(rate.replace(',', '.'))
-      const balanceMinor = parseRandInput(balanceInput)
       const payload: Parameters<typeof api.updateAccount>[1] = {
         name: name.trim(),
         institution: institution.trim() || null,
@@ -297,7 +304,7 @@ function AccountEditDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" form={`edit-account-${account.id}`} disabled={save.isPending || !name.trim()}>
+          <Button type="submit" form={`edit-account-${account.id}`} disabled={save.isPending || !name.trim() || unreadableBalance}>
             {save.isPending ? 'Saving…' : 'Save changes'}
           </Button>
         </>
@@ -308,6 +315,7 @@ function AccountEditDialog({
         className="grid gap-4 sm:grid-cols-2"
         onSubmit={(event) => {
           event.preventDefault()
+          if (unreadableBalance) return
           save.mutate()
         }}
       >
@@ -341,14 +349,17 @@ function AccountEditDialog({
           </div>
         </Field>
 
-        <Field label="Current balance (ZAR)" className="sm:col-span-2">
+        <Field
+          label={isLiability ? 'Amount owed (ZAR)' : 'Current balance (ZAR)'}
+          className="sm:col-span-2"
+          hint={balanceHint(balanceInput, balanceMinor, isLiability)}
+        >
           <Input
             value={balanceInput}
             onChange={(event) => setBalanceInput(event.target.value)}
             inputMode="decimal"
             placeholder="0.00"
           />
-          <p className="mt-1 text-[0.65rem] text-ink-muted">Sets the account balance directly (adjusts opening balance).</p>
         </Field>
 
         {isSavings ? (
@@ -439,4 +450,20 @@ function AccountDeleteDialog({
       <p className="text-sm text-ink">“{account.name}” will be removed.</p>
     </Dialog>
   )
+}
+
+function balanceHint(input: string, balanceMinor: number | null, isLiability: boolean): ReactNode {
+  if (input.trim() === '') {
+    return isLiability
+      ? 'Type the amount your bank shows as owed. Put a minus in front if the card is in credit.'
+      : 'Sets the balance to exactly this amount.'
+  }
+
+  if (balanceMinor === null) {
+    return <span className="text-terracotta">Can&apos;t read this amount. Use digits, like <span className="whitespace-nowrap">7 100,00</span>.</span>
+  }
+
+  if (!isLiability) return `Balance will be exactly ${formatMoney(balanceMinor, { decimals: 2 })}`
+  if (balanceMinor > 0) return `Saves as ${formatMoney(balanceMinor, { decimals: 2 })} in credit`
+  return `Saves as exactly ${formatMoney(-balanceMinor, { decimals: 2 })} owed`
 }

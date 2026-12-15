@@ -138,13 +138,10 @@ export async function PATCH(
         min: -99999999999,
         max: 99999999999,
       }) as number;
-      const sums = await prisma.transaction.aggregate({
-        where: { accountId: account.id, deletedAt: null, status: "posted" },
-        _sum: { amountMinor: true },
-      });
-      const sumPosted = BigInt(sums._sum.amountMinor ?? 0n);
+      // Count the same transactions the shown balance counts, pending card
+      // charges included, so the balance lands on exactly the number typed.
+      const current = (await accountBalances([account])).get(account.id) ?? account.openingBalanceMinor;
       const targetBig = BigInt(target);
-      const current = account.openingBalanceMinor + sumPosted;
       const delta = targetBig - current;
       data.openingBalanceMinor = account.openingBalanceMinor + delta;
     }
