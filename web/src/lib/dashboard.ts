@@ -570,19 +570,14 @@ export async function getDashboardData(asOf?: Date) {
     select: {
       expectedDate: true,
       scheduledDate: true,
-      incomeSource: { select: { category: { select: { slug: true } } } },
+      incomeSource: { select: { kind: true, category: { select: { slug: true } } } },
     },
   });
   const payday = nextPayday(
     forecast.events,
     today,
     (from) => nextPaydayDetails(from, settings?.paydayDay ?? 25),
-    paidAhead.map((pay) => ({
-      date: dateKey(
-        pay.scheduledDate && pay.scheduledDate > pay.expectedDate ? pay.scheduledDate : pay.expectedDate,
-      ),
-      category_slug: pay.incomeSource.category?.slug ?? null,
-    })),
+    paidAhead,
   );
   const committedUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "committed");
   const inferredUpcoming = forecastOutflows(forecast.events, today, outlookEnd, chequeIds, "inferred");

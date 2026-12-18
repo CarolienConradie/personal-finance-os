@@ -73,9 +73,12 @@ export async function POST(
       ? payslip.employer
       : employerValue;
     const name = nameValue ? nameValue : (employer ? `${employer} salary` : "Salary");
+    // Each kind of pay has a category of its own, "income.salary" and so on. This used
+    // to look for "salary", which no category is called, so every income saved from a
+    // payslip had no category, and payday could not tell it was the salary.
     const defaultCategory = categoryIdValue === null || categoryIdValue === undefined
       ? await prisma.category.findFirst({
-          where: { type: "income", slug: "salary" },
+          where: { type: "income", slug: `income.${kind}` },
           select: { id: true },
         })
       : null;
