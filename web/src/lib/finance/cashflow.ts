@@ -310,18 +310,53 @@ async function materialiseSchedules(until: Date): Promise<void> {
   }
 }
 
+/** How far either side of its day a pay can land and still count as that pay. */
+const incomeMatchDays = 7;
+
+/**
+ * Which landed transaction, if any, is the pay an occurrence expected.
+ *
+ * The closest amount wins, then the closest date: a salary can vary with a bonus or a
+ * deduction, so the date alone is not enough to tell two apart.
+ *
+ * A pay that is not due yet only counts when it is within a fifth of the amount
+ * expected. Otherwise interest landing a few days before payday would be taken for the
+ * salary. An early pay far off the amount, such as a salary doubled by a 13th cheque,
+ * waits until its day and is matched then.
+ */
+export function receivedIncomeMatch<T extends { occurredOn: Date; amountMinor: bigint }>(
+  occurrence: { expectedDate: Date; expectedAmountMinor: bigint },
+  candidates: T[],
+  today: Date,
+): T | null {
+  const expected = occurrence.expectedAmountMinor;
+  const gap = (row: T) => (row.amountMinor > expected ? row.amountMinor - expected : expected - row.amountMinor);
+  const due = occurrence.expectedDate <= today;
+  const eligible = due ? candidates : candidates.filter((row) => gap(row) * 5n <= expected);
+  if (eligible.length === 0) return null;
+
+  const score = (row: T) =>
+    Number(gap(row))
+    + Math.abs(Math.round((row.occurredOn.getTime() - occurrence.expectedDate.getTime()) / 86400000)) * 1000;
+  return eligible.reduce((pick, candidate) => (score(candidate) < score(pick) ? candidate : pick));
+}
+
 /**
  * Tie income that has already landed to the occurrence that expected it.
  *
  * Nothing moved an occurrence off "expected" when the money actually arrived, so a
  * salary paid this morning kept showing under what is still to come.
+ *
+ * Pays due in the coming week are looked at too. Only pays already due used to be, so
+ * December's salary paid on the 18th stayed expected on the 24th: the forecast counted
+ * it twice and payday still counted down to it.
  */
 async function settleReceivedIncome(today: Date): Promise<void> {
   const occurrences = await prisma.incomeOccurrence.findMany({
     where: {
       status: "expected",
       transactionId: null,
-      expectedDate: { gte: addDays(today, -60), lte: today },
+      expectedDate: { gte: addDays(today, -60), lte: addDays(today, incomeMatchDays) },
       incomeSource: { isActive: true },
     },
     include: { incomeSource: { select: { accountId: true } } },
@@ -342,29 +377,16 @@ async function settleReceivedIncome(today: Date): Promise<void> {
         type: { in: ["income", "interest"] },
         amountMinor: { gt: 0n },
         occurredOn: {
-          gte: addDays(occurrence.expectedDate, -7),
-          lte: addDays(occurrence.expectedDate, 7),
+          gte: addDays(occurrence.expectedDate, -incomeMatchDays),
+          lte: addDays(occurrence.expectedDate, incomeMatchDays),
         },
         incomeOccurrences: { none: {} },
       },
       select: { id: true, occurredOn: true, amountMinor: true },
     });
 
-    if (candidates.length === 0) continue;
-
-    // Prefer the closest amount, then the closest date: a salary can vary with a bonus
-    // or a deduction, so the date alone is not enough to tell two apart.
-    const expected = occurrence.expectedAmountMinor;
-    const best = candidates.reduce((pick, candidate) => {
-      const score = (row: typeof candidate) =>
-        Number(row.amountMinor > expected ? row.amountMinor - expected : expected - row.amountMinor)
-        + Math.abs(
-          Math.round(
-            (row.occurredOn.getTime() - occurrence.expectedDate.getTime()) / 86400000,
-          ),
-        ) * 1000;
-      return score(candidate) < score(pick) ? candidate : pick;
-    });
+    const best = receivedIncomeMatch(occurrence, candidates, today);
+    if (!best) continue;
 
     await prisma.incomeOccurrence.update({
       where: { id: occurrence.id },

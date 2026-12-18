@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { lastSeenOn, nextDateForCadence, staleIncomeOccurrences } from "@/lib/finance/cashflow";
+import {
+  lastSeenOn,
+  nextDateForCadence,
+  receivedIncomeMatch,
+  staleIncomeOccurrences,
+} from "@/lib/finance/cashflow";
 
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const key = (date: Date) => date.toISOString().slice(0, 10);
@@ -87,5 +92,37 @@ describe("staleIncomeOccurrences", () => {
   it("drops a moved pay once its own slot leaves the schedule", () => {
     const moved = { id: 3, expectedDate: day("2026-12-18"), scheduledDate: day("2026-12-17") };
     expect(staleIncomeOccurrences([moved], scheduled)).toEqual([3]);
+  });
+});
+
+describe("receivedIncomeMatch", () => {
+  // A made-up December salary of R25 000, due on the 24th because the 25th is Christmas.
+  const december = { expectedDate: day("2026-12-24"), expectedAmountMinor: 2500000n };
+  const landed = (date: string, amountMinor: bigint) => ({ occurredOn: day(date), amountMinor });
+
+  it("takes a salary paid early for the pay it was meant to be", () => {
+    const salary = landed("2026-12-18", 2540000n);
+    expect(receivedIncomeMatch(december, [salary], day("2026-12-18"))).toBe(salary);
+  });
+
+  it("does not take interest landing before payday for the salary", () => {
+    expect(receivedIncomeMatch(december, [landed("2026-12-20", 1250n)], day("2026-12-20"))).toBeNull();
+  });
+
+  it("leaves an early pay far off the amount to settle on its day", () => {
+    // A 13th cheque paid with the salary doubles it.
+    const doubled = landed("2026-12-18", 5000000n);
+    expect(receivedIncomeMatch(december, [doubled], day("2026-12-18"))).toBeNull();
+    expect(receivedIncomeMatch(december, [doubled], day("2026-12-24"))).toBe(doubled);
+  });
+
+  it("prefers the amount closest to what was expected", () => {
+    const interest = landed("2026-12-24", 1250n);
+    const salary = landed("2026-12-23", 2500000n);
+    expect(receivedIncomeMatch(december, [interest, salary], day("2026-12-24"))).toBe(salary);
+  });
+
+  it("finds nothing when nothing has landed", () => {
+    expect(receivedIncomeMatch(december, [], day("2026-12-24"))).toBeNull();
   });
 });

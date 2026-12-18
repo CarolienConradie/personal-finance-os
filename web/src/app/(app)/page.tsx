@@ -74,7 +74,9 @@ export default async function DashboardPage() {
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="emerald">{period.label}</Badge>
         <Badge tone="neutral">
-          Payday {relativeDay(payday.next_date)} · {formatMoney(kpis.income_expected_minor)} expected
+          Payday {relativeDay(payday.next_date)}
+          {/* The amount is this month's. Once payday is next month it would read as the next pay. */}
+          {payday.next_date <= period.to ? ` · ${formatMoney(kpis.income_expected_minor)} expected` : null}
         </Badge>
         {payday.adjusted ? (
           <Badge tone="ochre">
