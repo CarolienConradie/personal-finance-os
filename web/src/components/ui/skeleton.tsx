@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { cn } from '@/lib/finance/utils'
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('animate-pulse rounded-2xl bg-forest/8', className)} />
+  return <div className={cn('max-w-full animate-pulse rounded-2xl bg-forest/8', className)} />
 }
 
 export function StatSkeleton({ className }: { className?: string }) {

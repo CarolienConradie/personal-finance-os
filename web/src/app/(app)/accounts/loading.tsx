@@ -23,7 +23,7 @@ export default function Loading() {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {Array.from({ length: 6 }).map((_, index) => (
-          <PanelSkeleton key={index} className="h-52">
+          <PanelSkeleton key={index} className="min-h-52">
             <Skeleton className="h-4 w-28" />
             <Skeleton className="mt-4 h-8 w-36" />
             <Skeleton className="mt-4 h-2 w-full" />

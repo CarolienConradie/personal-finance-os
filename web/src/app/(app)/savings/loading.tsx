@@ -4,14 +4,14 @@ export default function Loading() {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-3">
-        <PanelSkeleton className="h-56 lg:col-span-2" titleWidth="w-44" subtitleWidth="w-64">
+        <PanelSkeleton className="min-h-56 lg:col-span-2" titleWidth="w-44" subtitleWidth="w-64">
           <Skeleton className="h-10 w-48" />
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-16 w-full" />
           </div>
         </PanelSkeleton>
-        <PanelSkeleton className="h-56" titleWidth="w-32" subtitleWidth="w-48">
+        <PanelSkeleton className="min-h-56" titleWidth="w-32" subtitleWidth="w-48">
           <div className="space-y-3">
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-full" />
