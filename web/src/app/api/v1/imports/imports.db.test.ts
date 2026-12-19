@@ -91,3 +91,57 @@ describe("importing a statement", () => {
     expect(Buffer.from(stored.bytes).toString("utf8")).toContain("CORNER COFFEE");
   });
 });
+
+async function removeImport(batchId: number) {
+  const { DELETE } = await import("./[id]/route");
+  return DELETE(new Request(`http://localhost/api/v1/imports/${batchId}`, { method: "DELETE" }), {
+    params: Promise.resolve({ id: String(batchId) }),
+  });
+}
+
+describe("removing an import", () => {
+  it("keeps its transactions, and still knows them if the statement comes back", async () => {
+    const account = await createAccount();
+    const statement = csvFile([
+      "Date,Description,Amount",
+      "2026-11-03,CORNER COFFEE,-65.00",
+      "2026-11-05,SALARY ACME,42000.00",
+    ]);
+    const { batchId } = await uploadStatement(account.id, statement);
+    await commitReadyRows(batchId);
+    const { storedPath } = await prisma.importBatch.findUniqueOrThrow({ where: { id: batchId } });
+
+    expect((await removeImport(batchId)).status).toBe(204);
+
+    const kept = await prisma.transaction.findMany({ where: { accountId: account.id }, orderBy: { id: "asc" } });
+    expect(kept.map((t) => [t.description, Number(t.amountMinor), t.importBatchId, t.deletedAt])).toEqual([
+      ["CORNER COFFEE", -6500, null, null],
+      ["SALARY ACME", 4200000, null, null],
+    ]);
+    expect(await prisma.importBatch.count()).toBe(0);
+    expect(await prisma.importRow.count()).toBe(0);
+    expect(await prisma.storedFile.count({ where: { path: storedPath } })).toBe(0);
+
+    const again = await uploadStatement(account.id, statement);
+    expect(again.rows.map((row) => row.status)).toEqual(["duplicate", "duplicate"]);
+  });
+
+  it("keeps a charge from an earlier import that the removed one settled", async () => {
+    const account = await createAccount("Credit card");
+    const pending = await uploadStatement(account.id, csvFile([
+      "Date,Description,Amount,Status",
+      "2026-11-11,PARKING GARAGE,-50.00,Pending",
+    ]));
+    await commitReadyRows(pending.batchId);
+    const posted = await uploadStatement(account.id, csvFile([
+      "Date,Description,Amount",
+      "2026-11-12,PARKING GARAGE CPT,-50.00",
+    ]));
+    await commitReadyRows(posted.batchId);
+
+    await removeImport(posted.batchId);
+
+    const kept = await prisma.transaction.findMany({ where: { accountId: account.id } });
+    expect(kept.map((t) => [t.description, t.status])).toEqual([["PARKING GARAGE CPT", "posted"]]);
+  });
+});

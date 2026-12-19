@@ -52,8 +52,13 @@ export async function DELETE(
       throw new ValidationError("Import not found.", 404);
     }
 
+    // Transactions already imported are kept, as the screen promises. They must be
+    // unlinked first: deleting an import also deletes any transaction still tied to it.
     await prisma.$transaction(async (tx) => {
-      await tx.transaction.deleteMany({ where: { importBatchId: batch.id } });
+      await tx.transaction.updateMany({
+        where: { importBatchId: batch.id },
+        data: { importBatchId: null },
+      });
       await tx.importBatch.delete({ where: { id: batch.id } });
     });
     await deletePrivateFile(batch.storedPath);
