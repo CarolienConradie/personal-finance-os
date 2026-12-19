@@ -55,8 +55,8 @@ export function Topbar({ onOpenNav, demoMode }: TopbarProps) {
         </button>
 
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[2rem] leading-none text-ink sm:text-[2.3rem]">{title}</h1>
-          <p className="mt-1.5 hidden truncate text-sm text-ink-muted sm:block">{description}</p>
+          <h1 className="truncate text-[2rem] leading-snug text-ink sm:text-[2.3rem]">{title}</h1>
+          <p className="hidden truncate text-sm text-ink-muted sm:block">{description}</p>
         </div>
 
         <div className="flex items-center gap-2.5">
