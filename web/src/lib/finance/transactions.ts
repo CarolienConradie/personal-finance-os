@@ -108,11 +108,8 @@ export async function getTransactions(
   if (occurredOn.gte || occurredOn.lte) where.occurredOn = occurredOn;
 
   if (filters.search) {
-    where.OR = [
-      { description: { contains: filters.search } },
-      { originalDescription: { contains: filters.search } },
-      { reference: { contains: filters.search } },
-    ];
+    const matches = { contains: filters.search, mode: "insensitive" as const };
+    where.OR = [{ description: matches }, { originalDescription: matches }, { reference: matches }];
   }
 
   const requestedPerPage = Math.min(100, Math.max(10, filters.per_page ?? 25));
