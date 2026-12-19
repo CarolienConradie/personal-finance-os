@@ -887,11 +887,16 @@ export class ApiError extends Error {
   }
 }
 
-function queryString(params: Record<string, string | number | boolean | undefined>) {
+// An array value repeats its key once per item (`account_id=1&account_id=2`).
+function queryString(params: Record<string, string | number | boolean | number[] | undefined>) {
   const search = new URLSearchParams()
 
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || value === '') continue
+    if (Array.isArray(value)) {
+      for (const item of value) search.append(key, String(item))
+      continue
+    }
     search.set(key, String(value))
   }
 
@@ -927,7 +932,8 @@ export interface TransactionFilters {
   per_page?: number
   search?: string
   type?: string
-  account_id?: number
+  /** Sent as a repeated account_id parameter. Empty or missing means every account. */
+  account_ids?: number[]
   category_id?: number
   from?: string
   to?: string
@@ -957,10 +963,12 @@ export const api = {
       method: 'DELETE',
     }),
 
-  transactions: (filters: TransactionFilters = {}) =>
-    request<TransactionsResponse>(`/transactions${queryString({ ...filters })}`),
+  transactions: ({ account_ids, ...filters }: TransactionFilters = {}) =>
+    request<TransactionsResponse>(`/transactions${queryString({ ...filters, account_id: account_ids })}`),
 
   accounts: () => request<{ data: Account[] }>('/accounts'),
+  /** Closed accounts too, for views of past transactions. */
+  allAccounts: () => request<{ data: Account[] }>('/accounts?active_only=false'),
   account: (id: number) => request<{ data: Account }>(`/accounts/${id}`),
   updateAccount: (
     id: number,

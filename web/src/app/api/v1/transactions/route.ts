@@ -11,7 +11,7 @@ import {
   parseString,
   readObject,
 } from "@/lib/finance/mutation-input";
-import { parseId } from "@/lib/finance/shared";
+import { parseId, parseIdList } from "@/lib/finance/shared";
 import { getTransactions, mapTransaction } from "@/lib/finance/transactions";
 
 const transactionTypes = new Set(["income", "expense", "interest", "fee", "growth"]);
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     per_page: integerParam(searchParams.get("per_page")),
     search: searchParams.get("search") ?? undefined,
     type: searchParams.get("type") ?? undefined,
-    account_id: parseId(searchParams.get("account_id")) ?? undefined,
+    account_ids: parseIdList(searchParams.getAll("account_id")),
     category_id: parseId(searchParams.get("category_id")) ?? undefined,
     from: searchParams.get("from") ?? undefined,
     to: searchParams.get("to") ?? undefined,

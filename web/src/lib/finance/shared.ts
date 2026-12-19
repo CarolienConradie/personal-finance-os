@@ -268,6 +268,16 @@ export function parseId(value: string | null): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
 }
 
+/**
+ * Ids from a query parameter that may repeat (`?account_id=1&account_id=2`) or hold
+ * a comma list (`?account_id=1,2`). Ids that do not parse are dropped, as parseId
+ * drops them, and each id comes back once.
+ */
+export function parseIdList(values: string[]): number[] {
+  const ids = values.flatMap((value) => value.split(",")).map((part) => parseId(part.trim()));
+  return [...new Set(ids.filter((id): id is number => id !== null))];
+}
+
 export function parseDateParam(value: string | null): Date | undefined {
   if (!value || !/^\d{4}-\d{2}-\d{2}/.test(value)) return undefined;
   const date = new Date(`${value.slice(0, 10)}T00:00:00.000Z`);

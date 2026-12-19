@@ -92,7 +92,7 @@ export async function getTransactions(
 ): Promise<TransactionsResponse> {
   const where: Prisma.TransactionWhereInput = { deletedAt: null };
 
-  if (filters.account_id !== undefined) where.accountId = filters.account_id;
+  if (filters.account_ids?.length) where.accountId = { in: filters.account_ids };
   if (filters.category_id !== undefined) where.categoryId = filters.category_id;
   if (filters.type) where.type = filters.type;
 

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { RowsSkeleton } from '@/components/ui/skeleton'
+import { AccountFilter } from '@/components/transactions/account-filter'
 import { AddTransactionDialog } from '@/components/transactions/add-transaction-dialog'
 import { TransactionCategoryDialog } from '@/components/transactions/transaction-category-dialog'
 import { api, canLeaveOutOfBudget, type Transaction } from '@/lib/finance/api'
@@ -29,17 +30,19 @@ export function TransactionsPage() {
   const router = useRouter()
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
+  const [accountIds, setAccountIds] = useState<number[]>([])
   const [page, setPage] = useState(1)
   const deferredSearch = useDeferredValue(search)
 
   const { data, isLoading, isFetching, isError } = useQuery({
-    queryKey: ['transactions', { page, search: deferredSearch, type }],
+    queryKey: ['transactions', { page, search: deferredSearch, type, accountIds }],
     queryFn: () =>
       api.transactions({
         page,
         per_page: 25,
         search: deferredSearch || undefined,
         type: type || undefined,
+        account_ids: accountIds,
       }),
     placeholderData: keepPreviousData,
   })
@@ -109,6 +112,14 @@ export function TransactionsPage() {
               </select>
               <ChevronDown className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-ink-muted/60" />
             </label>
+
+            <AccountFilter
+              value={accountIds}
+              onChange={(ids) => {
+                setAccountIds(ids)
+                setPage(1)
+              }}
+            />
           </div>
 
           {isError ? (
@@ -118,7 +129,7 @@ export function TransactionsPage() {
               <RowsSkeleton count={8} />
             </div>
           ) : rows.length === 0 ? (
-            <EmptyState title="No matches" description="Try a different search or transaction type." />
+            <EmptyState title="No matches" description="Try a different search, transaction type or account." />
           ) : (
             <>
               <div className="mt-5 overflow-x-auto">
