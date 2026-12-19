@@ -7,7 +7,6 @@ import {
   parseString,
   readObject,
 } from "@/lib/finance/mutation-input";
-import { DISMISSED_EVENT_EXPIRY_DAYS } from "@/lib/finance/shared";
 
 function stripDetectedPrefix(pattern: string): string {
   const index = pattern.indexOf("detected:");
@@ -17,11 +16,7 @@ function stripDetectedPrefix(pattern: string): string {
 export async function GET() {
   await connection();
 
-  const cutoff = new Date(Date.now() - DISMISSED_EVENT_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
   const rows = await prisma.dismissedRecurringPattern.findMany({
-    where: {
-      OR: [{ createdAt: null }, { createdAt: { gte: cutoff } }],
-    },
     orderBy: { pattern: "asc" },
     select: { pattern: true },
   });
@@ -40,19 +35,12 @@ export async function POST(request: Request) {
     }) as string;
     const stripped = stripDetectedPrefix(pattern);
 
-    const existing = await prisma.dismissedRecurringPattern.findUnique({
+    // It stays removed until it is restored, so removing it again changes nothing.
+    const dismissed = await prisma.dismissedRecurringPattern.upsert({
       where: { pattern: stripped },
+      create: { pattern: stripped, createdAt: new Date() },
+      update: {},
     });
-    const dismissed = existing
-      ? existing.createdAt
-        ? existing
-        : await prisma.dismissedRecurringPattern.update({
-            where: { id: existing.id },
-            data: { createdAt: new Date() },
-          })
-      : await prisma.dismissedRecurringPattern.create({
-          data: { pattern: stripped, createdAt: new Date() },
-        });
 
     const reminders = await prisma.reminder.findMany({
       where: { status: { in: ["pending", "sent"] } },

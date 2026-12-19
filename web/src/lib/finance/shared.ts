@@ -1,8 +1,6 @@
 import { dateKey } from "@/lib/dates";
 import type { PaginationLinks, PaginationMeta } from "@/lib/finance/api";
 
-export const DISMISSED_EVENT_EXPIRY_DAYS = 30;
-
 export function toMoney(value: bigint | number | null | undefined): number {
   if (value === null || value === undefined) return 0;
   return typeof value === "bigint" ? Number(value) : value;

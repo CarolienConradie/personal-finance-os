@@ -19,7 +19,6 @@ import type {
   ReconciliationItem,
 } from "@/lib/finance/api";
 import {
-  DISMISSED_EVENT_EXPIRY_DAYS,
   countedStatuses,
   transferCategorySlugs,
   metadataBeneficiary,
@@ -711,14 +710,7 @@ async function detectRecurring(today: Date): Promise<DetectedItem[]> {
       include: { account: true, category: true },
       orderBy: { occurredOn: "asc" },
     }),
-    prisma.dismissedRecurringPattern.findMany({
-      where: {
-        OR: [
-          { createdAt: null },
-          { createdAt: { gte: addDays(today, -DISMISSED_EVENT_EXPIRY_DAYS) } },
-        ],
-      },
-    }),
+    prisma.dismissedRecurringPattern.findMany({ select: { pattern: true } }),
   ]);
 
   const groups = new Map<string, TransactionWithRelations[]>();

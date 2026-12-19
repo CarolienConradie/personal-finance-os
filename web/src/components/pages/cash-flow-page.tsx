@@ -17,6 +17,7 @@ import { api } from '@/lib/finance/api'
 import { axisTickStyle, chartTooltipLabelStyle, chartTooltipStyle } from '@/lib/finance/chart'
 import { formatDate, formatMoney, formatMoneyCompact, titleCase } from '@/lib/finance/format'
 import { cn } from '@/lib/finance/utils'
+import { toast } from 'sonner'
 
 const ranges = [30, 60, 90]
 const EVENTS_PAGE_SIZE = 6
@@ -58,6 +59,7 @@ export function CashFlowPage() {
         queryClient.invalidateQueries({ queryKey: ['reminders'] }),
       ])
     },
+    onError: () => toast.error('Could not remove that event.'),
   })
   const restoreEvent = useMutation({
     mutationFn: (pattern: string) => api.restoreCashFlowEvent(pattern),
@@ -68,6 +70,7 @@ export function CashFlowPage() {
         queryClient.invalidateQueries({ queryKey: ['reminders'] }),
       ])
     },
+    onError: () => toast.error('Could not restore that event.'),
   })
 
   const forecast = data?.data
