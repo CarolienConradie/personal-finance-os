@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { accountFilterLabel, filterAccountOrder, toggleAccountId } from '@/lib/finance/account-filter'
 import { api } from '@/lib/finance/api'
 import { cn } from '@/lib/finance/utils'
@@ -28,6 +28,9 @@ export function AccountFilter({ value, onChange }: AccountFilterProps) {
   })
   const accounts = filterAccountOrder(data?.data ?? [])
   const label = accountFilterLabel(value, accounts)
+
+  // Next.js keeps a page alive while you are elsewhere; come back to it closed.
+  useLayoutEffect(() => () => setOpen(false), [])
 
   useEffect(() => {
     if (!open) return

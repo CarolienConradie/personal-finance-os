@@ -2,8 +2,8 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Landmark, PiggyBank, Search } from 'lucide-react'
-import { useRouter } from 'next/navigation'
-import { useDeferredValue, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { startTransition, useEffect, useMemo, useOptimistic, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -14,35 +14,69 @@ import { AddTransactionDialog } from '@/components/transactions/add-transaction-
 import { TransactionCategoryDialog } from '@/components/transactions/transaction-category-dialog'
 import { api, canLeaveOutOfBudget, type Transaction } from '@/lib/finance/api'
 import { formatDate, formatMoney, titleCase } from '@/lib/finance/format'
+import {
+  readTransactionView,
+  transactionTypeOptions,
+  transactionViewQuery,
+  type TransactionView,
+} from '@/lib/finance/transaction-view'
 import { cn } from '@/lib/finance/utils'
 import { toast } from 'sonner'
 
-const typeOptions = [
-  { value: '', label: 'All types' },
-  { value: 'expense', label: 'Expenses' },
-  { value: 'income', label: 'Income' },
-  { value: 'transfer', label: 'Transfers' },
-  { value: 'fee', label: 'Fees' },
-  { value: 'interest', label: 'Interest' },
-]
+/** Puts the filters in the address bar without a navigation or a new history entry. */
+function replaceUrl(view: TransactionView) {
+  const query = transactionViewQuery(view)
+  window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname)
+}
 
 export function TransactionsPage() {
   const router = useRouter()
-  const [search, setSearch] = useState('')
-  const [type, setType] = useState('')
-  const [accountIds, setAccountIds] = useState<number[]>([])
-  const [page, setPage] = useState(1)
-  const deferredSearch = useDeferredValue(search)
+  const searchParams = useSearchParams()
+  // The filters live in the URL, so a reload or a shared link opens the same view.
+  const urlView = useMemo(() => readTransactionView(searchParams), [searchParams])
+  // Next.js applies a new URL in a transition; this shows the change at once meanwhile.
+  const [view, setOptimisticView] = useOptimistic(urlView)
+  const viewQuery = transactionViewQuery(view)
+
+  // The box shows every key at once. The URL, and so the list, follows after a pause.
+  const [searchInput, setSearchInput] = useState(urlView.search)
+  const [writtenSearch, setWrittenSearch] = useState(urlView.search)
+  const [seenSearch, setSeenSearch] = useState(urlView.search)
+  if (urlView.search !== seenSearch) {
+    setSeenSearch(urlView.search)
+    // Something other than the box changed the URL, such as a link: show what it says.
+    if (urlView.search !== writtenSearch) setSearchInput(urlView.search)
+  }
+
+  useEffect(() => {
+    if (searchInput === view.search) return
+    const timer = window.setTimeout(() => {
+      setWrittenSearch(searchInput)
+      replaceUrl({ ...view, search: searchInput })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, view])
+
+  // A page number belongs to one set of filters: change them and it starts again at 1.
+  const [paging, setPaging] = useState({ query: viewQuery, page: 1 })
+  const page = paging.query === viewQuery ? paging.page : 1
+
+  function showView(next: TransactionView) {
+    startTransition(() => {
+      setOptimisticView(next)
+      replaceUrl(next)
+    })
+  }
 
   const { data, isLoading, isFetching, isError } = useQuery({
-    queryKey: ['transactions', { page, search: deferredSearch, type, accountIds }],
+    queryKey: ['transactions', { page, search: view.search, type: view.type, accountIds: view.accountIds }],
     queryFn: () =>
       api.transactions({
         page,
         per_page: 25,
-        search: deferredSearch || undefined,
-        type: type || undefined,
-        account_ids: accountIds,
+        search: view.search || undefined,
+        type: view.type || undefined,
+        account_ids: view.accountIds,
       }),
     placeholderData: keepPreviousData,
   })
@@ -83,11 +117,8 @@ export function TransactionsPage() {
             <label className="relative flex-1">
               <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-ink-muted/60" />
               <input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value)
-                  setPage(1)
-                }}
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="Search transactions"
                 className="h-11 w-full rounded-full border border-line bg-surface pl-10 pr-4 text-sm text-ink outline-none transition placeholder:text-ink-muted/50 focus:border-emerald/50"
               />
@@ -97,14 +128,11 @@ export function TransactionsPage() {
                 and give it room with pr-10. */}
             <label className="relative shrink-0">
               <select
-                value={type}
-                onChange={(event) => {
-                  setType(event.target.value)
-                  setPage(1)
-                }}
+                value={view.type}
+                onChange={(event) => showView({ ...view, type: event.target.value })}
                 className="h-11 w-full appearance-none rounded-full border border-line bg-surface pl-4 pr-10 text-sm text-ink outline-none transition focus:border-emerald/50"
               >
-                {typeOptions.map((option) => (
+                {transactionTypeOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -114,11 +142,8 @@ export function TransactionsPage() {
             </label>
 
             <AccountFilter
-              value={accountIds}
-              onChange={(ids) => {
-                setAccountIds(ids)
-                setPage(1)
-              }}
+              value={view.accountIds}
+              onChange={(accountIds) => showView({ ...view, accountIds })}
             />
           </div>
 
@@ -225,7 +250,7 @@ export function TransactionsPage() {
                       variant="secondary"
                       size="sm"
                       disabled={meta.current_page <= 1}
-                      onClick={() => setPage((current) => Math.max(1, current - 1))}
+                      onClick={() => setPaging({ query: viewQuery, page: Math.max(1, page - 1) })}
                     >
                       <ChevronLeft className="size-4" /> Previous
                     </Button>
@@ -236,7 +261,7 @@ export function TransactionsPage() {
                       variant="secondary"
                       size="sm"
                       disabled={meta.current_page >= meta.last_page}
-                      onClick={() => setPage((current) => current + 1)}
+                      onClick={() => setPaging({ query: viewQuery, page: page + 1 })}
                     >
                       Next <ChevronRight className="size-4" />
                     </Button>
