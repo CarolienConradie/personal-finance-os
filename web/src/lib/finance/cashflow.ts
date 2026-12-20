@@ -3,6 +3,7 @@ import {
   addDays,
   addMonthsNoOverflow,
   dateKey,
+  daysUntil,
   endOfMonth,
   fromDateKey,
   nextPaydayDetails,
@@ -21,12 +22,14 @@ import type {
 import { accountBalances } from "@/lib/finance/balances";
 import {
   asEntered,
-  claimEntered,
+  claimPayments,
   futureMovements,
   isCardPayment,
+  landedPayments,
+  paidEarly,
   samePaymentDays,
   samePaymentScore,
-  type FutureMovement,
+  type Movement,
 } from "@/lib/finance/future-transactions";
 import { isDebtAccount, owedMinor } from "@/lib/finance/net-worth";
 import {
@@ -60,7 +63,7 @@ interface InternalEvent {
   cadenceLabel?: string;
   patternKey?: string;
   paymentStrategy?: PaymentStrategy;
-  /** The transaction entered for a later date that this is, or that stands for it. */
+  /** The transaction entered for a later date that this is, or the one that already paid it. */
   transactionId?: number;
   excludeFromBudget?: boolean;
 }
@@ -502,7 +505,7 @@ function projectedCardOutstanding(
   balances: Map<number, bigint>,
   events: InternalEvent[],
   asOfKey: string,
-  entered: FutureMovement[],
+  entered: Movement[],
 ): bigint {
   let balance = balances.get(accountId) ?? 0n;
 
@@ -533,7 +536,7 @@ function creditCardPaymentAmount(
   balances: Map<number, bigint>,
   events: InternalEvent[],
   asOfKey: string,
-  entered: FutureMovement[],
+  entered: Movement[],
 ): bigint {
   const outstanding = projectedCardOutstanding(
     detail.accountId,
@@ -862,7 +865,7 @@ function isDuplicateInferredEvent(
 }
 
 /** A transaction entered for a later date that no planned payment accounts for. */
-function enteredEvent(movement: FutureMovement): InternalEvent {
+function enteredEvent(movement: Movement): InternalEvent {
   const { account, toAccount, category } = movement;
   const isIncome = movement.amountMinor > 0n
     && ["income", "interest"].includes(movement.type)
@@ -889,29 +892,49 @@ function enteredEvent(movement: FutureMovement): InternalEvent {
   };
 }
 
+/** Balances as they were before `payment` reached the card it went to. */
+function beforeCardPayment(balances: Map<number, bigint>, payment: Movement): Map<number, bigint> {
+  if (!payment.toAccount || !payment.arrived) return balances;
+  const cardId = payment.toAccount.id;
+  // The payment is money leaving its own account, so below zero.
+  return new Map(balances).set(cardId, (balances.get(cardId) ?? 0n) + payment.amountMinor);
+}
+
 /**
- * The card payment to forecast, given what has been entered for later dates.
+ * The card payment to forecast, given what has been entered for later dates and what has
+ * `landed`, or the same payment as `alreadyPaid` when it went out before it was due.
  *
- * `plan` works the payment out from the entered transactions it is handed. Money you
- * entered towards the card changes what is left to pay, so each transaction is compared
- * with the payment there would be without it. One that fits is that payment, and is
- * taken out of `unclaimed`. Failing that, everything entered counts towards the amount.
+ * `plan` works the payment out from the entered transactions and balances it is handed.
+ * Money paid towards the card changes what is left to pay, so each transaction is
+ * compared with the payment there would be without it. One that fits is that payment, and
+ * is taken out of its set. Failing that, everything entered counts towards the amount.
  */
 function planCardPayment(
-  plan: (entered: FutureMovement[]) => InternalEvent | null,
-  unclaimed: Set<FutureMovement>,
-): InternalEvent | null {
-  let best: { planned: InternalEvent; movement: FutureMovement; score: number } | null = null;
+  plan: (entered: Movement[], balances: Map<number, bigint>) => InternalEvent | null,
+  balances: Map<number, bigint>,
+  entered: Set<Movement>,
+  landed: Set<Movement>,
+): { event: InternalEvent | null; alreadyPaid: InternalEvent | null } {
+  let best: { planned: InternalEvent; movement: Movement; score: number } | null = null;
 
-  for (const movement of unclaimed) {
-    const planned = plan([...unclaimed].filter((other) => other !== movement));
+  for (const movement of [...entered, ...landed]) {
+    const planned = entered.has(movement)
+      ? plan([...entered].filter((other) => other !== movement), balances)
+      : plan([...entered], beforeCardPayment(balances, movement));
     const score = planned && samePaymentScore(planned, movement);
     if (planned && score !== null && (best === null || score < best.score)) best = { planned, movement, score };
   }
 
-  if (best === null) return plan([...unclaimed]);
-  unclaimed.delete(best.movement);
-  return asEntered(best.planned, best.movement);
+  if (best && entered.delete(best.movement)) {
+    return { event: asEntered(best.planned, best.movement), alreadyPaid: null };
+  }
+  if (best) {
+    landed.delete(best.movement);
+    if (paidEarly(best.planned, best.movement)) {
+      return { event: null, alreadyPaid: { ...best.planned, transactionId: best.movement.transactionId } };
+    }
+  }
+  return { event: plan([...entered], balances), alreadyPaid: null };
 }
 
 /**
@@ -920,6 +943,9 @@ function planCardPayment(
  *
  * Planned payments are read for a week either side of the range as well. One entered on
  * another day moves there, which can take it into the range or out of it.
+ *
+ * A bill or card payment that went out before it was due is out of today's balances
+ * already, so it is returned under `alreadyPaid` and not as an event.
  */
 async function buildEvents(
   today: Date,
@@ -927,16 +953,21 @@ async function buildEvents(
   to: Date,
   balances: Map<number, bigint>,
   accounts: Array<{ id: number; name: string; type: string; isActive: boolean }>,
-): Promise<InternalEvent[]> {
+): Promise<{ events: InternalEvent[]; alreadyPaid: InternalEvent[] }> {
   const planned: InternalEvent[] = [];
+  const earlier: InternalEvent[] = [];
   const readFrom = addDays(from < today ? from : today, -samePaymentDays);
   const readTo = addDays(to, samePaymentDays);
+  // Something paid this week can be for a bill due a week before that, and whether that
+  // bill is still open depends on what was paid in the week before it.
+  const earlierFrom = addDays(readFrom, -samePaymentDays);
 
-  const [occurrences, commitments, incomeOccurrences, cardDetails, detected, entered] = await Promise.all([
+  const [
+    occurrences, commitments, incomeOccurrences, cardDetails, detected, futureEntries, landedEntries,
+  ] = await Promise.all([
     prisma.recurringOccurrence.findMany({
       where: {
-        status: "scheduled",
-        dueDate: { gte: readFrom, lte: readTo },
+        dueDate: { gte: earlierFrom, lte: readTo },
         recurringPayment: { isActive: true, deletedAt: null },
       },
       include: {
@@ -948,9 +979,9 @@ async function buildEvents(
     }),
     prisma.commitment.findMany({
       where: {
-        status: "unpaid",
+        status: { in: ["unpaid", "paid"] },
         deletedAt: null,
-        dueDate: { gte: readFrom, lte: readTo },
+        dueDate: { gte: earlierFrom, lte: readTo },
       },
       include: { account: true, category: true },
       orderBy: { dueDate: "asc" },
@@ -970,7 +1001,13 @@ async function buildEvents(
     }),
     detectRecurring(today),
     futureMovements(accounts, today, readTo),
+    landedPayments(accounts, addDays(earlierFrom, -samePaymentDays), today),
   ]);
+
+  const slotKey = (paymentId: number, date: Date) => `${paymentId}:${dateKey(date)}`;
+  const slots = new Set(
+    occurrences.map((item) => slotKey(item.recurringPaymentId, item.scheduledDate ?? item.dueDate)),
+  );
 
   for (const occurrence of occurrences) {
     const payment = occurrence.recurringPayment;
@@ -979,7 +1016,7 @@ async function buildEvents(
     const beneficiary = metadataBeneficiary(payment.metadata);
     const isTransfer = payment.transferToAccountId !== null || beneficiary !== null;
 
-    planned.push({
+    const bill: InternalEvent = {
       date: toDateString(occurrence.dueDate),
       title: payment.name,
       kind: isTransfer ? "transfer" : "recurring",
@@ -994,14 +1031,30 @@ async function buildEvents(
       categorySlug: payment.category?.slug ?? null,
       status: "scheduled",
       confirmed: true,
-    });
+    };
+    if (occurrence.status === "scheduled" && occurrence.dueDate >= readFrom) planned.push(bill);
+    // One marked paid with no transaction to its name may still be what was paid for.
+    else if (occurrence.status !== "skipped" && occurrence.transactionId === null) earlier.push(bill);
+
+    // A weekly bill added today has no record of last week's, which a payment made a few
+    // days ago is more likely to be for.
+    const slot = occurrence.scheduledDate ?? occurrence.dueDate;
+    const slotBefore = advanceFrequency(
+      payment.frequency,
+      slot,
+      -Math.max(1, payment.intervalCount),
+      payment.intervalDays,
+    );
+    if (daysUntil(slotBefore, slot) <= 2 * samePaymentDays && !slots.has(slotKey(payment.id, slotBefore))) {
+      earlier.push({ ...bill, date: dateKey(slotBefore) });
+    }
   }
 
   for (const commitment of commitments) {
     if (!commitment.account) continue;
     const amount = commitment.amountMinor < 0n ? -commitment.amountMinor : commitment.amountMinor;
 
-    planned.push({
+    const bill: InternalEvent = {
       date: toDateString(commitment.dueDate),
       title: commitment.description,
       kind: commitment.transferToAccountId !== null ? "transfer" : "commitment",
@@ -1016,7 +1069,9 @@ async function buildEvents(
       categorySlug: commitment.category?.slug ?? null,
       status: "unpaid",
       confirmed: true,
-    });
+    };
+    if (commitment.status === "unpaid" && commitment.dueDate >= readFrom) planned.push(bill);
+    else if (commitment.transactionId === null) earlier.push(bill);
   }
 
   for (const occurrence of incomeOccurrences) {
@@ -1043,8 +1098,10 @@ async function buildEvents(
     });
   }
 
-  const unclaimed = new Set(entered);
-  const events = claimEntered(planned, unclaimed);
+  const unclaimed = new Set(futureEntries);
+  const landed = new Set(landedEntries);
+  const { events, alreadyPaid }: { events: InternalEvent[]; alreadyPaid: InternalEvent[] } =
+    claimPayments(planned, earlier, unclaimed, landed);
 
   const defaultPaymentAccount = accounts.find(
     (account) => account.type === "cheque" && account.isActive,
@@ -1067,12 +1124,12 @@ async function buildEvents(
     const cardName = detail.account.name;
 
     if (dueDate >= readFrom && dueDate <= readTo) {
-      const payment = planCardPayment((counted) => {
+      const payment = planCardPayment((counted, held) => {
         const amount = creditCardPaymentAmount(
           detail,
           strategy,
           dateKey(dueDate),
-          balances,
+          held,
           events,
           dateKey(today),
           counted,
@@ -1096,8 +1153,9 @@ async function buildEvents(
           confirmed: strategy === "full_balance",
           paymentStrategy: strategy,
         };
-      }, unclaimed);
-      if (payment) events.push(payment);
+      }, balances, unclaimed, landed);
+      if (payment.event) events.push(payment.event);
+      if (payment.alreadyPaid) alreadyPaid.push(payment.alreadyPaid);
     }
 
     const typical = await typicalCreditCardPayment(detail, today);
@@ -1116,9 +1174,9 @@ async function buildEvents(
       if (nextDueDate > dueDate && nextDueDate >= readFrom) {
         const dueOn = dateKey(nextDueDate);
         const lastDueOn = dateKey(lastDueDate);
-        const payment = planCardPayment((counted) => {
-          const outstandingWith = (movements: FutureMovement[]) =>
-            projectedCardOutstanding(detail.accountId, dueOn, balances, events, dateKey(today), movements);
+        const payment = planCardPayment((counted, held) => {
+          const outstandingWith = (movements: Movement[]) =>
+            projectedCardOutstanding(detail.accountId, dueOn, held, events, dateKey(today), movements);
           const usual = BigInt(Math.abs(typical));
           const known = outstandingWith([]);
           // Anything entered for before the last payment was part of that one.
@@ -1148,8 +1206,9 @@ async function buildEvents(
             confirmed: false,
             paymentStrategy: "median",
           };
-        }, unclaimed);
-        if (payment) events.push(payment);
+        }, balances, unclaimed, landed);
+        if (payment.event) events.push(payment.event);
+        if (payment.alreadyPaid) alreadyPaid.push(payment.alreadyPaid);
       }
 
       lastDueDate = nextDueDate;
@@ -1167,7 +1226,8 @@ async function buildEvents(
     if (date < readFrom || date > readTo) continue;
 
     const amount = BigInt(-Math.abs(item.amountMinor));
-    if (isDuplicateInferredEvent(item, amount, date, events)) continue;
+    // Looked for among what is already paid too, or the guess would take its place.
+    if (isDuplicateInferredEvent(item, amount, date, [...events, ...alreadyPaid])) continue;
 
     const guess: InternalEvent = {
       date: item.nextDate,
@@ -1200,9 +1260,12 @@ async function buildEvents(
 
   const fromKey = dateKey(from);
   const toKey = dateKey(to);
-  return events
-    .filter((event) => event.date >= fromKey && event.date <= toKey)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  const inOrder = (a: InternalEvent, b: InternalEvent) =>
+    a.date.localeCompare(b.date) || a.title.localeCompare(b.title);
+  return {
+    events: events.filter((event) => event.date >= fromKey && event.date <= toKey).sort(inOrder),
+    alreadyPaid: alreadyPaid.sort(inOrder),
+  };
 }
 
 function mapEvent(event: InternalEvent): ForecastEvent {
@@ -1287,7 +1350,7 @@ export async function buildForecast(
     .map((account) => account.id);
 
   const startingMain = sumBalances(balances, chequeIds);
-  const events = await buildEvents(asOfDay, from, to, balances, accounts);
+  const { events, alreadyPaid } = await buildEvents(asOfDay, from, to, balances, accounts);
 
   // Only days after today are replayed onto balances: what has already happened is
   // in the balance the account reports.
@@ -1413,6 +1476,7 @@ export async function buildForecast(
     alerts,
     daily,
     events: events.map(mapEvent),
+    already_paid: alreadyPaid.map(mapEvent),
   };
 }
 
@@ -1508,6 +1572,25 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       settled: false,
       entered: event.transaction_id !== undefined,
     }));
+
+  // One paid before the range has nothing here to match, and is no longer waited for.
+  const inRange = new Set(actualRows.map((row) => row.id));
+  for (const event of forecast.already_paid) {
+    if (event.date < dateKey(from) || event.date > dateKey(to)) continue;
+    if (event.transaction_id === undefined || !inRange.has(event.transaction_id)) continue;
+    forecastOutflows.push({
+      date: event.date,
+      title: event.title,
+      kind: event.kind,
+      referenceId: `already-paid:${event.transaction_id}`,
+      forecastMinor: Math.abs(event.amount_minor),
+      accountId: event.account_id,
+      accountName: event.account_name,
+      linkedTransactionId: event.transaction_id,
+      settled: false,
+      entered: false,
+    });
+  }
 
   for (const occurrence of settledOccurrences) {
     const amount = occurrence.amountMinor < 0n ? -occurrence.amountMinor : occurrence.amountMinor;

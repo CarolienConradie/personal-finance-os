@@ -296,7 +296,7 @@ export interface ForecastEvent {
   cadence_label?: string
   pattern_key?: string
   payment_strategy?: 'minimum' | 'statement' | 'full_balance' | 'median'
-  /** The transaction you entered for a later date that this is, or that stands for it. */
+  /** The transaction you entered for a later date that this is, or the one that already paid it. */
   transaction_id?: number
   /** True when that transaction is left out of the budget. */
   exclude_from_budget?: boolean
@@ -319,6 +319,11 @@ export interface ForecastData {
   alerts: DashboardAlert[]
   daily: ForecastDay[]
   events: ForecastEvent[]
+  /**
+   * Bills and card payments left out of `events` because they were paid before they were
+   * due. `transaction_id` is the payment. Some are due up to a week outside the range.
+   */
+  already_paid: ForecastEvent[]
 }
 
 export interface ReconciliationItem {

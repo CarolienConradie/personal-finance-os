@@ -43,8 +43,12 @@ A payment guessed from past ones that repeat. Entering it yourself replaces the 
 _Avoid_: Detected payment, recurring payment
 
 **Same payment**:
-A future transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. It shows once, with the date and amount entered, and one transaction stands for one payment.
+A transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. A future transaction shows once, with the date and amount entered, and one transaction stands for one payment.
 _Avoid_: Duplicate, match
+
+**Paid early**:
+A bill, transfer or card payment that a transaction dated before its due date has paid, going by the same payment rule. The money is out of today's balance already, so the forecast leaves the planned payment out. It is not marked paid: that stays yours to do.
+_Avoid_: Prepaid, settled
 
 ## Net worth
 

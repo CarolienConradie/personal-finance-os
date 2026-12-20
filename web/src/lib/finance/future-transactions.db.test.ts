@@ -81,13 +81,20 @@ async function createSalary(accountId: number, days: number, amountMinor: number
   });
 }
 
-async function createCard(days: number, owedMinor: number, paymentStrategy = "full_balance", minimumPaymentMinor = 0) {
+async function createCard(
+  days: number,
+  owedMinor: number,
+  paymentStrategy = "full_balance",
+  minimumPaymentMinor = 0,
+  statementBalanceMinor = 0,
+) {
   const card = await createAccount("Blue card", "credit_card", BigInt(-owedMinor));
   await prisma.creditCardDetail.create({
     data: {
       accountId: card.id,
       creditLimitMinor: 5_000_000n,
       minimumPaymentMinor: BigInt(minimumPaymentMinor),
+      statementBalanceMinor: BigInt(statementBalanceMinor),
       paymentStrategy,
       nextPaymentDueDate: inDays(days),
       paymentDueDay: inDays(days).getUTCDate(),
@@ -516,19 +523,19 @@ describe("entering every planned payment exactly as planned", () => {
   });
 });
 
-describe("the screens that read the forecast", () => {
-  async function createBudget() {
-    const category = await prisma.category.create({ data: { name: "Home", slug: "home", type: "expense" } });
-    await prisma.budget.create({
-      data: {
-        periodStart: new Date("2026-02-01T00:00:00.000Z"),
-        periodEnd: new Date("2026-02-28T00:00:00.000Z"),
-        name: "February",
-        lines: { create: { categoryId: category.id, plannedMinor: 500_000n } },
-      },
-    });
-  }
+async function createBudget() {
+  const category = await prisma.category.create({ data: { name: "Home", slug: "home", type: "expense" } });
+  await prisma.budget.create({
+    data: {
+      periodStart: new Date("2026-02-01T00:00:00.000Z"),
+      periodEnd: new Date("2026-02-28T00:00:00.000Z"),
+      name: "February",
+      lines: { create: { categoryId: category.id, plannedMinor: 500_000n } },
+    },
+  });
+}
 
+describe("the screens that read the forecast", () => {
   it("sets a later payment aside in the budget, even after a purchase just like it", async () => {
     const cheque = await createAccount("Cheque");
     await createBudget();
@@ -557,5 +564,349 @@ describe("the screens that read the forecast", () => {
       [key(-1), "unexpected", 50_000],
       [key(5), "pending", null],
     ]);
+  });
+});
+
+/** Moves the clock, so `today` is that many days on for everything that asks. */
+const onDay = (days: number) => vi.setSystemTime(new Date(`${key(days)}T08:00:00.000Z`));
+
+describe("a bill paid before its due date", () => {
+  it("comes off once, from the day before the payment to the day after the bill", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 2, 50_000, "Northwind Internet");
+    await enter(cheque.id, 0, -50_000, "Northwind");
+
+    const ends: Record<number, unknown> = {};
+    for (const day of [-1, 0, 1, 2, 3]) {
+      onDay(day);
+      ends[day] = (await buildForecast(inDays(day), inDays(10))).ending_main_minor;
+    }
+
+    expect(ends).toEqual({ [-1]: 950_000, 0: 950_000, 1: 950_000, 2: 950_000, 3: 950_000 });
+  });
+
+  it("is left out of the list, and stays yours to mark paid", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    const paid = await enter(cheque.id, -2, -52_000, "NORTHWIND DEBIT");
+
+    const [account] = await getAccounts({ activeOnly: true, type: null });
+    const forecast = await forecastFor(10);
+
+    expect(forecast.events).toEqual([]);
+    expect(forecast.already_paid).toMatchObject([
+      { date: key(5), title: "Northwind Internet", amount_minor: -50_000, transaction_id: paid.id },
+    ]);
+    expect(forecast.committed_outflows_minor).toBe(0);
+    expect(forecast.starting_main_minor).toBe(account.balance_minor);
+    expect(forecast.ending_main_minor).toBe(948_000);
+    expect(await prisma.recurringOccurrence.findMany({ select: { status: true, transactionId: true } })).toEqual([
+      { status: "scheduled", transactionId: null },
+    ]);
+  });
+
+  it("comes back when the payment is deleted", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    const paid = await enter(cheque.id, -2, -50_000, "Northwind");
+    expect(await eventsFor(10)).toEqual([]);
+
+    await prisma.transaction.update({ where: { id: paid.id }, data: { deletedAt: today } });
+
+    expect(await eventsFor(10)).toEqual([[key(5), "Northwind Internet", -50_000]]);
+  });
+
+  it("covers a one-off commitment", async () => {
+    const cheque = await createAccount("Cheque");
+    await prisma.commitment.create({
+      data: { description: "School trip", accountId: cheque.id, amountMinor: 80_000n, dueDate: inDays(5) },
+    });
+    await enter(cheque.id, 0, -80_000, "Trip", { status: "pending" });
+
+    expect(await eventsFor(20)).toEqual([]);
+  });
+
+  it.each([
+    ["the name and the amount both differ", -2, -52_000, "Wifi", "cheque"],
+    ["the amount is more than a fifth out", -2, -61_000, "Northwind", "cheque"],
+    ["it is more than seven days early", -3, -50_000, "Northwind", "cheque"],
+    ["it is on another account", -2, -50_000, "Northwind", "other"],
+    ["the money comes in", -2, 50_000, "Northwind", "cheque"],
+  ])("stays in when %s", async (_reason, days, amount, description, where) => {
+    const cheque = await createAccount("Cheque");
+    const other = await createAccount("Other", "cash");
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    await enter(where === "other" ? other.id : cheque.id, days, amount, description);
+
+    expect(await eventsFor(10)).toEqual([[key(5), "Northwind Internet", -50_000]]);
+  });
+
+  it("does not let the guess from past payments take its place", async () => {
+    const cheque = await createAccount("Cheque");
+    for (const days of [-88, -57, -26]) await enter(cheque.id, days, -9_900, "STREAMCO");
+    await createBill(cheque.id, 5, 9_900, "Streamco");
+    await enter(cheque.id, 0, -9_900, "Card purchase 1234");
+
+    expect(await eventsFor(10)).toEqual([]);
+  });
+
+  it("adds to what a card owes once when it is charged to the card", async () => {
+    await createAccount("Cheque");
+    const card = await createCard(10, 120_000);
+    await createBill(card.id, 5, 30_000, "Northwind Internet");
+    expect(await eventsFor(15)).toEqual([
+      [key(5), "Northwind Internet", -30_000],
+      [key(10), "Credit card payoff", -150_000],
+    ]);
+
+    await enter(card.id, 0, -30_000, "Northwind");
+
+    expect(await eventsFor(15)).toEqual([[key(10), "Credit card payoff", -150_000]]);
+  });
+});
+
+describe("one payment made before several bills are due", () => {
+  it("clears the next weekly bill and leaves the one after", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, -6, 40_000, "Cleaner", { frequency: "weekly" });
+    await enter(cheque.id, -6, -40_000, "Cleaner");
+    await enter(cheque.id, 0, -40_000, "Cleaner");
+
+    expect(await eventsFor(10)).toEqual([[key(8), "Cleaner", -40_000]]);
+  });
+
+  describe("for last week's bill", () => {
+    const nextWeek = [[key(4), "Cleaner", -40_000]];
+
+    it("leaves next week's alone when last week's is still unpaid", async () => {
+      const cheque = await createAccount("Cheque");
+      await createBill(cheque.id, -3, 40_000, "Cleaner", { frequency: "weekly" });
+      await enter(cheque.id, -2, -40_000, "Cleaner");
+
+      expect(await eventsFor(10)).toEqual(nextWeek);
+    });
+
+    it("leaves next week's alone when last week's is marked paid without it", async () => {
+      const cheque = await createAccount("Cheque");
+      const bill = await createBill(cheque.id, 4, 40_000, "Cleaner", { frequency: "weekly" });
+      await prisma.recurringOccurrence.create({
+        data: { recurringPaymentId: bill.id, dueDate: inDays(-3), amountMinor: 40_000n, status: "paid" },
+      });
+      await enter(cheque.id, -2, -40_000, "Cleaner");
+
+      expect(await eventsFor(10)).toEqual(nextWeek);
+    });
+
+    it("leaves next week's alone when the bill was only added since", async () => {
+      const cheque = await createAccount("Cheque");
+      await createBill(cheque.id, 4, 40_000, "Cleaner", { frequency: "weekly" });
+      await enter(cheque.id, -3, -40_000, "Cleaner");
+
+      expect(await eventsFor(10)).toEqual(nextWeek);
+    });
+
+    it("leaves next week's alone when it is already linked to last week's", async () => {
+      const cheque = await createAccount("Cheque");
+      const bill = await createBill(cheque.id, 4, 40_000, "Cleaner", { frequency: "weekly" });
+      const paid = await enter(cheque.id, 0, -40_000, "Cleaner");
+      await prisma.recurringOccurrence.create({
+        data: {
+          recurringPaymentId: bill.id,
+          dueDate: inDays(-3),
+          amountMinor: 40_000n,
+          status: "paid",
+          transactionId: paid.id,
+        },
+      });
+
+      expect(await eventsFor(10)).toEqual(nextWeek);
+    });
+
+    it("clears next week's when last week's was skipped", async () => {
+      const cheque = await createAccount("Cheque");
+      const bill = await createBill(cheque.id, 4, 40_000, "Cleaner", { frequency: "weekly" });
+      await prisma.recurringOccurrence.create({
+        data: { recurringPaymentId: bill.id, dueDate: inDays(-3), amountMinor: 40_000n, status: "skipped" },
+      });
+      await enter(cheque.id, 0, -40_000, "Cleaner");
+
+      expect(await eventsFor(10)).toEqual([]);
+    });
+  });
+
+  it("clears the bill it names when two are for the same amount", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBudget();
+    await createBill(cheque.id, 5, 50_000, "Holiday fund");
+    await createBill(cheque.id, 5, 50_000, "Rainy day");
+    await enter(cheque.id, 0, -50_000, "Rainy day");
+
+    expect(await eventsFor(10)).toEqual([[key(5), "Holiday fund", -50_000]]);
+    expect(await getBudget(today)).toMatchObject({ committed_minor: 50_000 });
+  });
+
+  it("leaves a payment entered for later to the next bill", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 2, 40_000, "Cleaner", { frequency: "weekly" });
+    await enter(cheque.id, 0, -40_000, "Cleaner");
+    await enter(cheque.id, 8, -45_000, "Cleaner");
+
+    expect(await eventsFor(10)).toEqual([[key(8), "Cleaner", -45_000]]);
+  });
+});
+
+describe("a planned transfer made before its day", () => {
+  it.each([
+    ["both sides are in", 0],
+    ["the money arrived a day later", -1],
+    ["the money has not arrived yet", null],
+  ])("comes off the main balance once when %s", async (_which, sent) => {
+    const cheque = await createAccount("Cheque");
+    const savings = await createAccount("Savings", "savings", 0n);
+    await createBill(cheque.id, 4, 100_000, "Rainy day", { transferToAccountId: savings.id });
+    await enter(cheque.id, sent ?? 0, -100_000, "To savings");
+    if (sent !== null) await enter(savings.id, 0, 100_000, "From cheque");
+
+    const forecast = await forecastFor(10);
+
+    expect(forecast.events).toEqual([]);
+    expect(forecast.ending_main_minor).toBe(900_000);
+  });
+
+  it("does not count the money arriving as next week's", async () => {
+    const cheque = await createAccount("Cheque");
+    const savings = await createAccount("Savings", "savings", 0n);
+    await createBill(cheque.id, -2, 100_000, "Rainy day", { frequency: "weekly", transferToAccountId: savings.id });
+    await enter(cheque.id, -2, -100_000, "To savings");
+    await enter(savings.id, 0, 100_000, "From cheque");
+
+    expect(await eventsFor(10)).toEqual([[key(5), "Rainy day", -100_000]]);
+  });
+
+  it("stays in when only the other account shows it", async () => {
+    const cheque = await createAccount("Cheque");
+    const savings = await createAccount("Savings", "savings", 0n);
+    await createBill(cheque.id, 4, 100_000, "Rainy day", { transferToAccountId: savings.id });
+    await enter(savings.id, 0, 100_000, "From cheque");
+
+    expect(await mainBalanceOn(10)).toBe(900_000);
+  });
+});
+
+describe("a card payment made before its due date", () => {
+  const strategies = [
+    ["the minimum", "minimum", 40_000],
+    ["the statement amount", "statement", 200_000],
+    ["everything owed", "full_balance", 300_000],
+  ] as const;
+
+  it.each(strategies)("comes off once when the card pays %s", async (_which, strategy, amount) => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, strategy, 40_000, 200_000);
+    expect(await mainBalanceOn(10)).toBe(1_000_000 - amount);
+
+    const paid = await enter(cheque.id, -1, -amount, "Banking app", { type: "transfer" });
+    const withoutCard = await forecastFor(10);
+    await enter(card.id, 0, amount, "Payment received", { type: "transfer" });
+    const withCard = await forecastFor(10);
+
+    for (const forecast of [withoutCard, withCard]) {
+      expect(forecast.events).toEqual([]);
+      expect(forecast.already_paid).toMatchObject([
+        { date: key(4), kind: "credit_card", amount_minor: -amount, transaction_id: paid.id },
+      ]);
+      expect(forecast.ending_main_minor).toBe(1_000_000 - amount);
+    }
+  });
+
+  it("covers the usual payment in a later month", async () => {
+    const cheque = await createAccount("Cheque");
+    // Last due on 14 January, so the next is worked out for 14 February.
+    const card = await createCard(-27, 300_000, "minimum", 40_000);
+    expect(await eventsFor(10)).toEqual([[key(4), "Credit card repayment (recent median)", -40_000]]);
+
+    await enter(cheque.id, 0, -40_000, "Banking app", { type: "transfer" });
+    await enter(card.id, 0, 40_000, "Payment received", { type: "transfer" });
+
+    expect(await eventsFor(10)).toEqual([]);
+    expect(await mainBalanceOn(10)).toBe(960_000);
+  });
+
+  it("still plans the rest after a part payment", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000);
+    await enter(cheque.id, 0, -100_000, "Banking app", { type: "transfer" });
+    await enter(card.id, 0, 100_000, "Payment received", { type: "transfer" });
+
+    expect(await eventsFor(10)).toEqual([[key(4), "Credit card payoff", -200_000]]);
+  });
+
+  it("clears the card it went to, not another", async () => {
+    const cheque = await createAccount("Cheque");
+    const blue = await createCard(4, 300_000, "minimum", 40_000);
+    const green = await createAccount("Green card", "credit_card", -300_000n);
+    await prisma.creditCardDetail.create({
+      data: {
+        accountId: green.id,
+        creditLimitMinor: 5_000_000n,
+        minimumPaymentMinor: 40_000n,
+        paymentStrategy: "minimum",
+        nextPaymentDueDate: inDays(4),
+        paymentDueDay: inDays(4).getUTCDate(),
+      },
+    });
+    await enter(cheque.id, 0, -40_000, "Banking app", { type: "transfer" });
+    await enter(green.id, 0, 40_000, "Payment received", { type: "transfer" });
+
+    const { events } = await forecastFor(10);
+
+    expect(events).toMatchObject([{ date: key(4), amount_minor: -40_000, to_account_id: blue.id }]);
+  });
+});
+
+describe("the screens that read the forecast, once a bill is paid early", () => {
+  it("drops it from what is coming up on the dashboard", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    await enter(cheque.id, 0, -50_000, "Northwind");
+
+    expect((await getDashboardData(today)).upcoming).toEqual([]);
+  });
+
+  it("shows it as matched in forecast accuracy", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    await enter(cheque.id, 0, -52_000, "Northwind");
+
+    const { items, summary } = await buildReconciliation(inDays(-5), inDays(10));
+
+    expect(items).toMatchObject([
+      { date: key(5), label: "Northwind Internet", status: "matched", forecast_minor: 50_000, actual_minor: 52_000 },
+    ]);
+    expect(summary).toMatchObject({ matched_events: 1, unexpected_events: 0, pending_events: 0 });
+  });
+
+  it("does not wait for it in forecast accuracy when it was paid before the range", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    await enter(cheque.id, -2, -50_000, "Northwind");
+
+    expect((await buildReconciliation(today, inDays(10))).items).toEqual([]);
+  });
+
+  it("sets nothing aside for it in the budget, before or after the month turns", async () => {
+    const cheque = await createAccount("Cheque");
+    await createBudget();
+    // Due on 2 March, paid on 27 February.
+    await createBill(cheque.id, 20, 50_000, "Northwind Internet");
+    await enter(cheque.id, 17, -58_000, "Northwind");
+
+    const aside: unknown[] = [];
+    for (const day of [17, 19, 20, 21]) {
+      onDay(day);
+      aside.push((await getBudget(inDays(day)))?.committed_minor);
+    }
+
+    expect(aside).toEqual([0, 0, 0, 0]);
   });
 });

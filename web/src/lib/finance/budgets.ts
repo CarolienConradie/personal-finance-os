@@ -34,9 +34,10 @@ function descriptionWords(value: string): string[] {
  * What a month still has to set aside: the commitments due in it that have not yet
  * gone out.
  *
- * The forecast lists every commitment it knows about, paid or not, because one that
- * left the account but was never ticked off is still scheduled as far as it can tell.
- * So each is looked for among the month's actual spending and dropped once found.
+ * The forecast leaves out a commitment paid before it was due, but lists every other one
+ * it knows about, paid or not, because one that left the account but was never ticked
+ * off is still scheduled as far as it can tell. So each is looked for among the month's
+ * actual spending and dropped once found.
  *
  * That search used to match on amount alone, against anything spent that month. Four
  * R500 transfers could be "paid" by four R500 grocery runs, and an obligation would
@@ -301,7 +302,14 @@ export async function getBudget(asOfInput?: Date): Promise<BudgetSummary | null>
   const actualTotal = lines.reduce((total, line) => total + BigInt(line.actual_minor), 0n) + unbudgeted;
 
   const forecast = await buildForecast(monthStart, monthEnd);
-  const committed = reservedForMonth(forecast.events, transactions, monthStart, monthEnd);
+  // A payment that paid a bill early is spoken for, so it cannot settle another one here.
+  const spokenFor = new Set(forecast.already_paid.map((event) => event.transaction_id));
+  const committed = reservedForMonth(
+    forecast.events,
+    transactions.filter((transaction) => !spokenFor.has(transaction.id)),
+    monthStart,
+    monthEnd,
+  );
 
   lines.sort((a, b) => a.planned_minor - b.planned_minor);
 

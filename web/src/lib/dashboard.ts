@@ -15,7 +15,7 @@ import { accountBalances, netWorthHistory } from "@/lib/finance/balances";
 import { buildForecast } from "@/lib/finance/cashflow";
 import { inCreditMinor, isDebtAccount, netWorthTotals, owedMinor } from "@/lib/finance/net-worth";
 import { nextPayday } from "@/lib/finance/payday";
-import { countedStatuses, transferCategorySlugs } from "@/lib/finance/shared";
+import { countedStatuses, ownTransferDays, transferCategorySlugs } from "@/lib/finance/shared";
 import { getBudget } from "@/lib/finance/budgets";
 
 function sum(values: bigint[]): bigint {
@@ -163,9 +163,6 @@ function spendingByCategory(
     .filter((group) => group.amountMinor > 0n)
     .sort((a, b) => Number(b.amountMinor - a.amountMinor));
 }
-
-/** How many days apart the two sides of a move between your own accounts can be dated. */
-const ownTransferDays = 3;
 
 /**
  * What went out this month: spending, plus money paid to accounts this app doesn't track.

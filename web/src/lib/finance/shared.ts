@@ -142,6 +142,9 @@ export const transferCategorySlugs = new Set([
   "housing.flat_repayment",
 ]);
 
+/** How many days apart the two sides of a move between your own accounts can be dated. */
+export const ownTransferDays = 3;
+
 /** Child categories that never roll up into a budget suggestion. */
 export const excludedFromBudgetSlugs = new Set([
   ...transferCategorySlugs,
