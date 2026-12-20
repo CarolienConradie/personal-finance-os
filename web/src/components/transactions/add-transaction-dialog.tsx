@@ -71,6 +71,9 @@ export function AddTransactionDialog() {
         queryClient.invalidateQueries({ queryKey: ['accounts'] }),
         queryClient.invalidateQueries({ queryKey: ['budget'] }),
         queryClient.invalidateQueries({ queryKey: ['cashflow'] }),
+        queryClient.invalidateQueries({ queryKey: ['forecast'] }),
+        queryClient.invalidateQueries({ queryKey: ['reconciliation'] }),
+        queryClient.invalidateQueries({ queryKey: ['reminders'] }),
       ])
       toast.success('Transaction added')
       setOpen(false)

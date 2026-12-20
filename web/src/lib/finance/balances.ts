@@ -16,7 +16,7 @@ interface NetWorthAccount extends BalanceAccount {
 }
 
 /** The transactions that can count towards these accounts' balances, whatever their date. */
-function countedTransactions(accounts: BalanceAccount[]) {
+export function countedTransactions(accounts: Array<{ id: number }>) {
   return {
     deletedAt: null,
     accountId: { in: accounts.map((account) => account.id) },

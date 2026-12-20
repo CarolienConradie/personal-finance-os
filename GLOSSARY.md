@@ -24,6 +24,28 @@ _Avoid_: Outstanding debt, negative balance
 A credit card or loan paid beyond what was owed. The extra is the account holder's money.
 _Avoid_: Overpaid, surplus
 
+## Forecast
+
+**Forecast**:
+What each account will hold on the days ahead: today's balances plus everything planned, guessed or already entered for a later date.
+_Avoid_: Projection, prediction
+
+**Future transaction**:
+A transaction you entered with a date after today. It is in the forecast from the moment you enter it, and in no balance until its day.
+_Avoid_: Scheduled transaction, upcoming transaction
+
+**Planned payment**:
+A bill, transfer, expected pay or card payment the forecast adds by itself.
+_Avoid_: Expected transaction
+
+**Inferred payment**:
+A payment guessed from past ones that repeat. Entering it yourself replaces the guess.
+_Avoid_: Detected payment, recurring payment
+
+**Same payment**:
+A future transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. It shows once, with the date and amount entered, and one transaction stands for one payment.
+_Avoid_: Duplicate, match
+
 ## Net worth
 
 **Net worth**:

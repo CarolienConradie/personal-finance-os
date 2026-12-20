@@ -19,10 +19,20 @@ import type {
   ReconciliationItem,
 } from "@/lib/finance/api";
 import { accountBalances } from "@/lib/finance/balances";
-import { owedMinor } from "@/lib/finance/net-worth";
+import {
+  asEntered,
+  claimEntered,
+  futureMovements,
+  isCardPayment,
+  samePaymentDays,
+  samePaymentScore,
+  type FutureMovement,
+} from "@/lib/finance/future-transactions";
+import { isDebtAccount, owedMinor } from "@/lib/finance/net-worth";
 import {
   countedStatuses,
   transferCategorySlugs,
+  merchantWords,
   metadataBeneficiary,
   normaliseDetectedDescription,
   titleCase,
@@ -50,6 +60,9 @@ interface InternalEvent {
   cadenceLabel?: string;
   patternKey?: string;
   paymentStrategy?: PaymentStrategy;
+  /** The transaction entered for a later date that this is, or that stands for it. */
+  transactionId?: number;
+  excludeFromBudget?: boolean;
 }
 
 interface DetectedItem {
@@ -351,6 +364,8 @@ export function receivedIncomeMatch<T extends { occurredOn: Date; amountMinor: b
  * Pays due in the coming week are looked at too. Only pays already due used to be, so
  * December's salary paid on the 18th stayed expected on the 24th: the forecast counted
  * it twice and payday still counted down to it.
+ *
+ * Pay entered for a later date has not landed, so it settles nothing until its day.
  */
 async function settleReceivedIncome(today: Date): Promise<void> {
   const occurrences = await prisma.incomeOccurrence.findMany({
@@ -369,6 +384,7 @@ async function settleReceivedIncome(today: Date): Promise<void> {
   for (const occurrence of occurrences) {
     const accountId = occurrence.incomeSource.accountId;
     if (accountId === null) continue;
+    const latest = addDays(occurrence.expectedDate, incomeMatchDays);
 
     const candidates = await prisma.transaction.findMany({
       where: {
@@ -379,7 +395,7 @@ async function settleReceivedIncome(today: Date): Promise<void> {
         amountMinor: { gt: 0n },
         occurredOn: {
           gte: addDays(occurrence.expectedDate, -incomeMatchDays),
-          lte: addDays(occurrence.expectedDate, incomeMatchDays),
+          lte: latest < today ? latest : today,
         },
         incomeOccurrences: { none: {} },
       },
@@ -476,6 +492,9 @@ async function typicalCreditCardPayment(
  * the card has been paid beyond what was owed and is sitting in credit, so nothing
  * is due — taking the absolute value here used to turn that credit into a phantom
  * amount owed, and produced a credit card repayment in the forecast.
+ *
+ * `entered` is what you have entered for later dates: a charge adds to what is owed,
+ * and money paid in takes off it.
  */
 function projectedCardOutstanding(
   accountId: number,
@@ -483,16 +502,24 @@ function projectedCardOutstanding(
   balances: Map<number, bigint>,
   events: InternalEvent[],
   asOfKey: string,
+  entered: FutureMovement[],
 ): bigint {
-  let outstanding = owedMinor(balances.get(accountId) ?? 0n);
+  let balance = balances.get(accountId) ?? 0n;
+
+  for (const movement of entered) {
+    if (movement.date >= dueDate) continue;
+    if (movement.account.id === accountId) balance += movement.amountMinor;
+    // A transfer is money leaving its own account, so below zero, and here it arrives.
+    if (movement.toAccount?.id === accountId) balance -= movement.amountMinor;
+  }
 
   for (const event of events) {
     if (event.accountId !== accountId) continue;
     if (event.date <= asOfKey || event.date >= dueDate) continue;
-    outstanding -= event.amountMinor;
+    balance += event.amountMinor;
   }
 
-  return maxBigInt(0n, outstanding);
+  return owedMinor(balance);
 }
 
 function creditCardPaymentAmount(
@@ -506,6 +533,7 @@ function creditCardPaymentAmount(
   balances: Map<number, bigint>,
   events: InternalEvent[],
   asOfKey: string,
+  entered: FutureMovement[],
 ): bigint {
   const outstanding = projectedCardOutstanding(
     detail.accountId,
@@ -513,6 +541,7 @@ function creditCardPaymentAmount(
     balances,
     events,
     asOfKey,
+    entered,
   );
 
   if (strategy === "minimum") {
@@ -602,7 +631,7 @@ export function lastSeenOn(
   lastDate: Date,
   transactions: Array<{ accountId: number; occurredOn: Date; description: string; amountMinor: bigint }>,
 ): Date {
-  const words = key.split(" ").filter((word) => word.length >= 4 && word !== "payment");
+  const words = merchantWords(key);
   let seen = lastDate;
 
   for (const transaction of transactions) {
@@ -812,12 +841,12 @@ function isDuplicateInferredEvent(
 ): boolean {
   const magnitude = Math.abs(Number(amount));
   const toleranceDays = inferredEventToleranceDays(item.cadenceLabel);
-  const merchantWords = normaliseDetectedDescription(item.name)
-    .split(" ")
-    .filter((word) => word.length >= 4 && word !== "payment");
+  const words = merchantWords(item.name);
 
   return events.some((event) => {
     if (event.accountId !== item.accountId) return false;
+    // Money back from the same shop is not the payment.
+    if (event.amountMinor > 0n) return false;
 
     const eventMagnitude = Math.abs(Number(event.amountMinor));
     if (eventMagnitude < Math.round(magnitude * 0.65)) return false;
@@ -828,10 +857,70 @@ function isDuplicateInferredEvent(
     if (days > toleranceDays) return false;
 
     const eventText = normaliseDetectedDescription(event.title);
-    return merchantWords.some((word) => eventText.includes(word));
+    return words.some((word) => eventText.includes(word));
   });
 }
 
+/** A transaction entered for a later date that no planned payment accounts for. */
+function enteredEvent(movement: FutureMovement): InternalEvent {
+  const { account, toAccount, category } = movement;
+  const isIncome = movement.amountMinor > 0n
+    && ["income", "interest"].includes(movement.type)
+    && !isDebtAccount(account.type);
+  const isTransfer = toAccount !== null || movement.type === "transfer";
+
+  return {
+    date: movement.date,
+    title: movement.title,
+    kind: isCardPayment(movement) ? "credit_card" : isTransfer ? "transfer" : isIncome ? "income" : "transaction",
+    referenceId: `transaction:${movement.transactionId}`,
+    amountMinor: movement.amountMinor,
+    accountId: account.id,
+    accountName: account.name,
+    toAccountId: toAccount?.id ?? null,
+    toAccountName: toAccount?.name ?? null,
+    category: category?.name ?? null,
+    categoryColor: category?.color ?? null,
+    categorySlug: category?.slug ?? null,
+    status: "entered",
+    confirmed: true,
+    transactionId: movement.transactionId,
+    excludeFromBudget: movement.excludeFromBudget,
+  };
+}
+
+/**
+ * The card payment to forecast, given what has been entered for later dates.
+ *
+ * `plan` works the payment out from the entered transactions it is handed. Money you
+ * entered towards the card changes what is left to pay, so each transaction is compared
+ * with the payment there would be without it. One that fits is that payment, and is
+ * taken out of `unclaimed`. Failing that, everything entered counts towards the amount.
+ */
+function planCardPayment(
+  plan: (entered: FutureMovement[]) => InternalEvent | null,
+  unclaimed: Set<FutureMovement>,
+): InternalEvent | null {
+  let best: { planned: InternalEvent; movement: FutureMovement; score: number } | null = null;
+
+  for (const movement of unclaimed) {
+    const planned = plan([...unclaimed].filter((other) => other !== movement));
+    const score = planned && samePaymentScore(planned, movement);
+    if (planned && score !== null && (best === null || score < best.score)) best = { planned, movement, score };
+  }
+
+  if (best === null) return plan([...unclaimed]);
+  unclaimed.delete(best.movement);
+  return asEntered(best.planned, best.movement);
+}
+
+/**
+ * Everything expected to move money between `from` and `to`: what is planned, what past
+ * payments suggest, and what you have entered for a later date.
+ *
+ * Planned payments are read for a week either side of the range as well. One entered on
+ * another day moves there, which can take it into the range or out of it.
+ */
 async function buildEvents(
   today: Date,
   from: Date,
@@ -839,13 +928,15 @@ async function buildEvents(
   balances: Map<number, bigint>,
   accounts: Array<{ id: number; name: string; type: string; isActive: boolean }>,
 ): Promise<InternalEvent[]> {
-  const events: InternalEvent[] = [];
+  const planned: InternalEvent[] = [];
+  const readFrom = addDays(from < today ? from : today, -samePaymentDays);
+  const readTo = addDays(to, samePaymentDays);
 
-  const [occurrences, commitments, incomeOccurrences, cardDetails, detected] = await Promise.all([
+  const [occurrences, commitments, incomeOccurrences, cardDetails, detected, entered] = await Promise.all([
     prisma.recurringOccurrence.findMany({
       where: {
         status: "scheduled",
-        dueDate: { gte: from, lte: to },
+        dueDate: { gte: readFrom, lte: readTo },
         recurringPayment: { isActive: true, deletedAt: null },
       },
       include: {
@@ -859,7 +950,7 @@ async function buildEvents(
       where: {
         status: "unpaid",
         deletedAt: null,
-        dueDate: { gte: from, lte: to },
+        dueDate: { gte: readFrom, lte: readTo },
       },
       include: { account: true, category: true },
       orderBy: { dueDate: "asc" },
@@ -867,7 +958,7 @@ async function buildEvents(
     prisma.incomeOccurrence.findMany({
       where: {
         status: "expected",
-        expectedDate: { gte: from, lte: to },
+        expectedDate: { gte: readFrom, lte: readTo },
         incomeSource: { isActive: true },
       },
       include: { incomeSource: { include: { account: true, category: true } } },
@@ -878,6 +969,7 @@ async function buildEvents(
       include: { account: true },
     }),
     detectRecurring(today),
+    futureMovements(accounts, today, readTo),
   ]);
 
   for (const occurrence of occurrences) {
@@ -887,7 +979,7 @@ async function buildEvents(
     const beneficiary = metadataBeneficiary(payment.metadata);
     const isTransfer = payment.transferToAccountId !== null || beneficiary !== null;
 
-    events.push({
+    planned.push({
       date: toDateString(occurrence.dueDate),
       title: payment.name,
       kind: isTransfer ? "transfer" : "recurring",
@@ -909,7 +1001,7 @@ async function buildEvents(
     if (!commitment.account) continue;
     const amount = commitment.amountMinor < 0n ? -commitment.amountMinor : commitment.amountMinor;
 
-    events.push({
+    planned.push({
       date: toDateString(commitment.dueDate),
       title: commitment.description,
       kind: commitment.transferToAccountId !== null ? "transfer" : "commitment",
@@ -931,7 +1023,7 @@ async function buildEvents(
     const source = occurrence.incomeSource;
     if (!source || !source.account) continue;
 
-    events.push({
+    planned.push({
       date: toDateString(occurrence.expectedDate),
       title: `${source.name} expected`,
       kind: "income",
@@ -951,6 +1043,9 @@ async function buildEvents(
     });
   }
 
+  const unclaimed = new Set(entered);
+  const events = claimEntered(planned, unclaimed);
+
   const defaultPaymentAccount = accounts.find(
     (account) => account.type === "cheque" && account.isActive,
   );
@@ -969,18 +1064,22 @@ async function buildEvents(
 
     if (!paymentAccount) continue;
 
-    if (dueDate >= from && dueDate <= to) {
-      const amount = creditCardPaymentAmount(
-        detail,
-        strategy,
-        dateKey(dueDate),
-        balances,
-        events,
-        dateKey(today),
-      );
+    const cardName = detail.account.name;
 
-      if (amount > 0n) {
-        events.push({
+    if (dueDate >= readFrom && dueDate <= readTo) {
+      const payment = planCardPayment((counted) => {
+        const amount = creditCardPaymentAmount(
+          detail,
+          strategy,
+          dateKey(dueDate),
+          balances,
+          events,
+          dateKey(today),
+          counted,
+        );
+        if (amount <= 0n) return null;
+
+        return {
           date: dateKey(dueDate),
           title: strategy === "full_balance" ? "Credit card payoff" : "Credit card payment due",
           kind: "credit_card",
@@ -989,74 +1088,88 @@ async function buildEvents(
           accountId: paymentAccount.id,
           accountName: paymentAccount.name,
           toAccountId: detail.accountId,
-          toAccountName: detail.account.name,
+          toAccountName: cardName,
           category: "Credit card",
           categoryColor: "#a65a4a",
           categorySlug: "financial.credit_card_payment",
           status: strategy === "full_balance" ? "planned" : "due",
           confirmed: strategy === "full_balance",
           paymentStrategy: strategy,
-        });
-      }
+        };
+      }, unclaimed);
+      if (payment) events.push(payment);
     }
 
     const typical = await typicalCreditCardPayment(detail, today);
     if (typical <= 0) continue;
 
     let nextDueDate = dueDate;
+    let lastDueDate = dueDate;
     let guard = 0;
-    while (nextDueDate < from && guard < 24) {
+    while (nextDueDate < readFrom && guard < 24) {
+      lastDueDate = nextDueDate;
       nextDueDate = nextCreditCardDueDate(detail, nextDueDate);
       guard += 1;
     }
 
-    while (nextDueDate <= to && guard < 48) {
-      if (nextDueDate > dueDate && nextDueDate >= from) {
-        // Never project a repayment larger than what the card is expected to owe,
-        // and project nothing at all while it is paid up or in credit.
-        const projectedOutstanding = projectedCardOutstanding(
-          detail.accountId,
-          dateKey(nextDueDate),
-          balances,
-          events,
-          dateKey(today),
-        );
-        const estimate = minBigInt(BigInt(Math.abs(typical)), projectedOutstanding);
+    while (nextDueDate <= readTo && guard < 48) {
+      if (nextDueDate > dueDate && nextDueDate >= readFrom) {
+        const dueOn = dateKey(nextDueDate);
+        const lastDueOn = dateKey(lastDueDate);
+        const payment = planCardPayment((counted) => {
+          const outstandingWith = (movements: FutureMovement[]) =>
+            projectedCardOutstanding(detail.accountId, dueOn, balances, events, dateKey(today), movements);
+          const usual = BigInt(Math.abs(typical));
+          const known = outstandingWith([]);
+          // Anything entered for before the last payment was part of that one.
+          const projectedOutstanding = outstandingWith(counted.filter((movement) => movement.date >= lastDueOn));
+          // Never project a repayment larger than what the card is expected to owe,
+          // and project nothing at all while it is paid up or in credit. A card paid in
+          // full also pays what you entered, on top of the usual amount.
+          const estimate = strategy === "full_balance"
+            ? minBigInt(usual, known) + projectedOutstanding - known
+            : minBigInt(usual, projectedOutstanding);
+          if (estimate <= 0n) return null;
 
-        if (estimate > 0n) {
-          events.push({
-            date: dateKey(nextDueDate),
+          return {
+            date: dueOn,
             title: "Credit card repayment (recent median)",
             kind: "credit_card",
-            referenceId: `credit-card-estimate:${detail.id}:${dateKey(nextDueDate)}`,
+            referenceId: `credit-card-estimate:${detail.id}:${dueOn}`,
             amountMinor: -estimate,
             accountId: paymentAccount.id,
             accountName: paymentAccount.name,
             toAccountId: detail.accountId,
-            toAccountName: detail.account.name,
+            toAccountName: cardName,
             category: "Credit card",
             categoryColor: "#a65a4a",
             categorySlug: "financial.credit_card_payment",
             status: "estimated",
             confirmed: false,
             paymentStrategy: "median",
-          });
-        }
+          };
+        }, unclaimed);
+        if (payment) events.push(payment);
       }
 
+      lastDueDate = nextDueDate;
       nextDueDate = nextCreditCardDueDate(detail, nextDueDate);
       guard += 1;
     }
   }
 
+  // A payment worked out from past ones is only a guess, so when you have entered it the
+  // guess is dropped and the transaction is listed as itself.
+  const unguessed = new Set(unclaimed);
+
   for (const item of detected) {
     const date = startOfDay(fromDateKey(item.nextDate));
-    if (date < from || date > to) continue;
+    if (date < readFrom || date > readTo) continue;
 
     const amount = BigInt(-Math.abs(item.amountMinor));
     if (isDuplicateInferredEvent(item, amount, date, events)) continue;
 
-    events.push({
+    const guess: InternalEvent = {
       date: item.nextDate,
       title: item.name,
       kind: "detected",
@@ -1073,11 +1186,23 @@ async function buildEvents(
       categorySlug: item.categorySlug,
       status: "inferred",
       confirmed: false,
-    });
+    };
+    const known = [...unguessed].find(
+      (movement) =>
+        isDuplicateInferredEvent(item, amount, date, [enteredEvent(movement)])
+        || samePaymentScore(guess, movement) !== null,
+    );
+    if (known) unguessed.delete(known);
+    else events.push(guess);
   }
 
-  events.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
-  return events;
+  for (const movement of unclaimed) events.push(enteredEvent(movement));
+
+  const fromKey = dateKey(from);
+  const toKey = dateKey(to);
+  return events
+    .filter((event) => event.date >= fromKey && event.date <= toKey)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }
 
 function mapEvent(event: InternalEvent): ForecastEvent {
@@ -1099,6 +1224,8 @@ function mapEvent(event: InternalEvent): ForecastEvent {
     cadence_label: event.cadenceLabel,
     pattern_key: event.patternKey,
     payment_strategy: event.paymentStrategy,
+    transaction_id: event.transactionId,
+    exclude_from_budget: event.excludeFromBudget,
   };
 }
 
@@ -1142,7 +1269,7 @@ export async function buildForecast(
     where: { isActive: true, deletedAt: null },
     orderBy: { sortOrder: "asc" },
   });
-  await materialiseSchedules(addDays(to, 1));
+  await materialiseSchedules(addDays(to, samePaymentDays));
   await settleReceivedIncome(asOfDay);
   const [settings, accounts] = await Promise.all([settingsPromise, accountsPromise]);
 
@@ -1302,6 +1429,8 @@ interface ExpectedOutflow {
   linkedTransactionId: number | null;
   /** True when this came from an obligation that is already marked paid. */
   settled: boolean;
+  /** True when it was entered for a later date, so nothing that has happened is it. */
+  entered: boolean;
 }
 
 function obligationWords(value: string): string[] {
@@ -1333,7 +1462,8 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
     prisma.transaction.findMany({
       where: {
         deletedAt: null,
-        occurredOn: { gte: from, lte: to },
+        // One entered for a later date has not happened yet. It is in the forecast.
+        occurredOn: { gte: from, lte: to < today ? to : today },
         type: { in: ["expense", "fee", "transfer"] },
         direction: "debit",
         status: { in: [...countedStatuses] },
@@ -1376,6 +1506,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       accountName: event.account_name ?? null,
       linkedTransactionId: null,
       settled: false,
+      entered: event.transaction_id !== undefined,
     }));
 
   for (const occurrence of settledOccurrences) {
@@ -1390,6 +1521,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       accountName: occurrence.recurringPayment.account?.name ?? null,
       linkedTransactionId: occurrence.transactionId,
       settled: true,
+      entered: false,
     });
   }
 
@@ -1405,6 +1537,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       accountName: commitment.account?.name ?? null,
       linkedTransactionId: commitment.transactionId,
       settled: true,
+      entered: false,
     });
   }
 
@@ -1432,7 +1565,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
     let match: (typeof actualRows)[number] | null = linked;
     let bestScore = Number.POSITIVE_INFINITY;
 
-    if (match === null) {
+    if (match === null && !event.entered) {
       // Something marked paid by hand did happen, so search a wider window for it
       // rather than leaving its transaction to be reported as unexpected.
       const dayWindow = event.settled ? 14 : 7;

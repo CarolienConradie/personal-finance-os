@@ -1,7 +1,7 @@
 import { ArrowUpRight, CalendarClock } from 'lucide-react'
 import Link from 'next/link'
 import type { UpcomingPayment } from '@/lib/finance/api'
-import { formatDate, formatMoney, relativeDay } from '@/lib/finance/format'
+import { formatDate, formatMoney, relativeDay, titleCase } from '@/lib/finance/format'
 import { cn } from '@/lib/finance/utils'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -32,8 +32,8 @@ export function UpcomingPanel({ payments }: UpcomingPanelProps) {
         {payments.length > 0 ? (
           <div className="subtle-scroll h-0 min-h-full flex-1 overflow-y-auto overscroll-contain">
             <ul className="divide-y divide-line/70">
-              {payments.map((payment) => (
-                <li key={`${payment.date}-${payment.title}`} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+              {payments.map((payment, index) => (
+                <li key={`${payment.date}-${payment.title}-${index}`} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
                   <div className="flex w-11 shrink-0 flex-col items-center rounded-xl bg-surface-muted py-1.5">
                     <span className="font-display text-lg leading-none text-ink">{formatDate(payment.date, 'd')}</span>
                     <span className="mt-0.5 text-[0.6rem] uppercase tracking-wide text-ink-muted">
@@ -67,7 +67,7 @@ export function UpcomingPanel({ payments }: UpcomingPanelProps) {
                       {formatMoney(payment.amount_minor)}
                     </p>
                     <p className="mt-0.5 text-[0.65rem] text-ink-muted">
-                      {payment.direction === 'in' ? 'Expected income' : (payment.category ?? payment.kind)}
+                      {payment.direction === 'in' ? 'Expected income' : (payment.category ?? titleCase(payment.kind))}
                     </p>
                   </div>
                 </li>

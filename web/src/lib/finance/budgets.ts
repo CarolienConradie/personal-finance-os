@@ -47,7 +47,9 @@ function descriptionWords(value: string): string[] {
  * your cheque account is often settled on a card instead.
  *
  * Inferred items are left in. They are guesses about what is still to come, and
- * nothing has been seen to settle them.
+ * nothing has been seen to settle them. So are payments you entered for a later date: a
+ * purchase like one last week is not that payment. One left out of the budget is not
+ * set aside.
  */
 export function reservedForMonth(
   events: Array<{
@@ -56,6 +58,8 @@ export function reservedForMonth(
     title: string;
     amount_minor: number;
     account_id: number | null;
+    transaction_id?: number;
+    exclude_from_budget?: boolean;
   }>,
   spending: Array<{
     id: number;
@@ -68,7 +72,11 @@ export function reservedForMonth(
   monthEnd: Date,
 ): bigint {
   const outgoing = events.filter(
-    (event) => event.amount_minor < 0 && event.kind !== "income" && event.kind !== "credit_card",
+    (event) =>
+      event.amount_minor < 0
+      && event.kind !== "income"
+      && event.kind !== "credit_card"
+      && !event.exclude_from_budget,
   );
 
   let reserved = outgoing.reduce((total, event) => total + BigInt(Math.abs(event.amount_minor)), 0n);
@@ -84,7 +92,7 @@ export function reservedForMonth(
   // Largest commitments first, so a big one is not robbed of its payment by a small
   // one that merely falls within tolerance of it.
   const settleable = outgoing
-    .filter((event) => event.kind !== "detected")
+    .filter((event) => event.kind !== "detected" && event.transaction_id === undefined)
     .sort((a, b) => Math.abs(b.amount_minor) - Math.abs(a.amount_minor));
 
   for (const event of settleable) {

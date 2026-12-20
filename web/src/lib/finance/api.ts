@@ -296,6 +296,10 @@ export interface ForecastEvent {
   cadence_label?: string
   pattern_key?: string
   payment_strategy?: 'minimum' | 'statement' | 'full_balance' | 'median'
+  /** The transaction you entered for a later date that this is, or that stands for it. */
+  transaction_id?: number
+  /** True when that transaction is left out of the budget. */
+  exclude_from_budget?: boolean
 }
 
 export interface ForecastData {

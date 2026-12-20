@@ -36,9 +36,11 @@ function isSalary(source: ReceivedPay["incomeSource"]): boolean {
  * that pay is the same pay on another day (an income paid on the 18th while settings
  * say the 25th), so the rule looks past that too. Without this, December's pay landing
  * on the 18th left the dashboard counting down to the 24th.
+ *
+ * Other money you entered yourself for a later date, such as a sale, is not a payday.
  */
 export function nextPayday(
-  events: Array<{ date: string; kind: string; category_slug?: string | null }>,
+  events: Array<{ date: string; kind: string; category_slug?: string | null; status?: string }>,
   today: Date,
   rule: (from: Date) => Payday,
   received: ReceivedPay[] = [],
@@ -61,7 +63,8 @@ export function nextPayday(
   const incoming = events
     .filter((event) => event.kind === "income" && event.date >= todayKey)
     .sort((a, b) => a.date.localeCompare(b.date));
-  const next = incoming.find((event) => event.category_slug === "income.salary") ?? incoming[0];
+  const next = incoming.find((event) => event.category_slug === "income.salary")
+    ?? incoming.find((event) => event.status !== "entered");
 
   if (!next || next.date === dateKey(ruled.date)) return ruled;
 

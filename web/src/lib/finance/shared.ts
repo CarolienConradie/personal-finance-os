@@ -214,6 +214,13 @@ export function normaliseDetectedDescription(description: string): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
+/** The words of a payment's name worth looking for in a bank description. */
+export function merchantWords(name: string): string[] {
+  return normaliseDetectedDescription(name)
+    .split(" ")
+    .filter((word) => word.length >= 4 && word !== "payment");
+}
+
 export function paginate(total: number, requestedPerPage: number, requestedPage: number) {
   const perPage = Math.min(Math.max(requestedPerPage, 1), 100);
   const lastPage = Math.max(1, Math.ceil(total / perPage));
