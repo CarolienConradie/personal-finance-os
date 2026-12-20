@@ -864,6 +864,142 @@ describe("a card payment made before its due date", () => {
   });
 });
 
+describe("a card payment for more than the card asks for", () => {
+  /** A payment from the main account to the card, with both sides in. */
+  async function payCard(chequeId: number, cardId: number, days: number, amountMinor: number) {
+    const paid = await enter(chequeId, days, -amountMinor, "Banking app", { type: "transfer" });
+    await enter(cardId, days, amountMinor, "Payment received", { type: "transfer" });
+    return paid;
+  }
+
+  it.each([
+    ["minimum", 40_000, 200_000],
+    ["statement", 200_000, 250_000],
+  ])("covers the %s when it goes out early", async (strategy, asked, amount) => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, strategy, 40_000, 200_000);
+    const paid = await payCard(cheque.id, card.id, 0, amount);
+
+    const forecast = await forecastFor(10);
+
+    expect(forecast.events).toEqual([]);
+    expect(forecast.already_paid).toMatchObject([
+      { date: key(4), kind: "credit_card", amount_minor: -asked, transaction_id: paid.id },
+    ]);
+    expect(forecast.ending_main_minor).toBe(1_000_000 - amount);
+  });
+
+  it("shows once, as entered, when it is still to go out", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(10, 300_000, "minimum", 40_000);
+    await payCard(cheque.id, card.id, 8, 200_000);
+
+    expect(await eventsFor(15)).toEqual([[key(8), "Credit card payment due", -200_000]]);
+  });
+
+  it("leaves the projected balance alone as its day comes and goes", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await payCard(cheque.id, card.id, 2, 200_000);
+
+    const ends: unknown[] = [];
+    for (const day of [0, 1, 2, 3, 4, 5]) {
+      onDay(day);
+      ends.push((await buildForecast(inDays(day), inDays(10))).ending_main_minor);
+    }
+
+    expect(ends).toEqual(Array(6).fill(800_000));
+  });
+
+  it("covers the usual payment in a later month", async () => {
+    const cheque = await createAccount("Cheque");
+    // Last due on 14 January, so the next is worked out for 14 February.
+    const card = await createCard(-27, 300_000, "minimum", 40_000);
+    await payCard(cheque.id, card.id, 0, 200_000);
+
+    expect(await eventsFor(10)).toEqual([]);
+  });
+
+  it("counts before the card shows it, when it is marked as a card payment", async () => {
+    const cheque = await createAccount("Cheque");
+    await createCard(4, 300_000, "minimum", 40_000);
+    const category = await prisma.category.create({
+      data: { name: "Credit card payments", slug: "financial.credit_card_payment", type: "transfer" },
+    });
+    await enter(cheque.id, 0, -200_000, "Banking app", { type: "transfer", categoryId: category.id });
+
+    expect(await eventsFor(10)).toEqual([]);
+  });
+
+  it("leaves the minimum in when nothing says the money went to the card", async () => {
+    const cheque = await createAccount("Cheque");
+    await createCard(4, 300_000, "minimum", 40_000);
+    await enter(cheque.id, 0, -200_000, "Card purchase 1234");
+
+    expect(await eventsFor(10)).toEqual([[key(4), "Credit card payment due", -40_000]]);
+  });
+
+  it("leaves the minimum in when a shop gives money back to the card", async () => {
+    await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await enter(card.id, 2, 200_000, "Sofa refund");
+
+    expect(await eventsFor(10)).toEqual([
+      [key(2), "Sofa refund", 200_000],
+      [key(4), "Credit card payment due", -40_000],
+    ]);
+    expect(await mainBalanceOn(10)).toBe(960_000);
+  });
+
+  it("leaves another card's minimum in", async () => {
+    const cheque = await createAccount("Cheque");
+    await createCard(4, 300_000, "minimum", 40_000);
+    const green = await createAccount("Green card", "credit_card", -300_000n);
+    await payCard(cheque.id, green.id, 0, 200_000);
+
+    expect(await eventsFor(10)).toEqual([[key(4), "Credit card payment due", -40_000]]);
+  });
+
+  it("leaves the minimum in when it goes out more than seven days early", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await payCard(cheque.id, card.id, -4, 200_000);
+
+    expect(await eventsFor(10)).toEqual([[key(4), "Credit card payment due", -40_000]]);
+  });
+
+  it("leaves the minimum in when it only goes out after the due date", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await payCard(cheque.id, card.id, 6, 200_000);
+
+    expect(await eventsFor(10)).toEqual([
+      [key(4), "Credit card payment due", -40_000],
+      [key(6), "Banking app", -200_000],
+    ]);
+  });
+
+  it("gives way to a payment of the minimum itself", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    const minimum = await payCard(cheque.id, card.id, -2, 40_000);
+    await payCard(cheque.id, card.id, 0, 200_000);
+
+    expect((await forecastFor(10)).already_paid).toMatchObject([{ transaction_id: minimum.id }]);
+  });
+
+  it("shows as matched in forecast accuracy, without adding to the variable-spend buffer", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await payCard(cheque.id, card.id, 0, 200_000);
+
+    const { items, summary } = await buildReconciliation(inDays(-5), inDays(10));
+
+    expect(items).toMatchObject([{ status: "matched", forecast_minor: 40_000, actual_minor: 200_000 }]);
+    expect(summary.variable_spend_buffer_minor).toBe(0);
+  });
+});
+
 describe("the screens that read the forecast, once a bill is paid early", () => {
   it("drops it from what is coming up on the dashboard", async () => {
     const cheque = await createAccount("Cheque");

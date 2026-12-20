@@ -193,6 +193,23 @@ export function samePaymentScore(planned: PlannedPayment, movement: Movement): n
   return days * 100_000 + Number(gap) - (named ? 400_000 : 0);
 }
 
+/**
+ * How well a transaction covers a card payment by paying more than it asked for, lowest
+ * first, or null when it does not.
+ *
+ * Paying R2 000 when the card asked for R400 leaves nothing more to pay on the due date,
+ * so the amount may be any size above it. In return the money has to be known to go to
+ * that card, by the due date. Money seen only as it arrives may be a refund.
+ */
+export function largerCardPaymentScore(planned: PlannedPayment, movement: Movement): number | null {
+  const paid = magnitude(movement.amountMinor);
+  if (paid <= magnitude(planned.amountMinor) || movement.date > planned.date) return null;
+
+  if (!movement.toAccount || movement.toAccount.id !== planned.toAccountId) return null;
+
+  return samePaymentScore({ ...planned, amountMinor: -paid }, movement);
+}
+
 /** The planned payment as it was entered: its own name, on the entered date for the entered amount. */
 export function asEntered<T extends PlannedPayment>(planned: T, movement: Movement) {
   const amount = magnitude(movement.amountMinor);

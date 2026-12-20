@@ -26,6 +26,7 @@ import {
   futureMovements,
   isCardPayment,
   landedPayments,
+  largerCardPaymentScore,
   paidEarly,
   samePaymentDays,
   samePaymentScore,
@@ -906,8 +907,9 @@ function beforeCardPayment(balances: Map<number, bigint>, payment: Movement): Ma
  *
  * `plan` works the payment out from the entered transactions and balances it is handed.
  * Money paid towards the card changes what is left to pay, so each transaction is
- * compared with the payment there would be without it. One that fits is that payment, and
- * is taken out of its set. Failing that, everything entered counts towards the amount.
+ * compared with the payment there would be without it. One that is that payment, or
+ * failing that one that pays more than it asks for, is taken out of its set. Failing
+ * both, everything entered counts towards the amount.
  */
 function planCardPayment(
   plan: (entered: Movement[], balances: Map<number, bigint>) => InternalEvent | null,
@@ -915,15 +917,21 @@ function planCardPayment(
   entered: Set<Movement>,
   landed: Set<Movement>,
 ): { event: InternalEvent | null; alreadyPaid: InternalEvent | null } {
-  let best: { planned: InternalEvent; movement: Movement; score: number } | null = null;
-
-  for (const movement of [...entered, ...landed]) {
+  const candidates = [...entered, ...landed].flatMap((movement) => {
     const planned = entered.has(movement)
       ? plan([...entered].filter((other) => other !== movement), balances)
       : plan([...entered], beforeCardPayment(balances, movement));
-    const score = planned && samePaymentScore(planned, movement);
-    if (planned && score !== null && (best === null || score < best.score)) best = { planned, movement, score };
-  }
+    return planned ? { planned, movement } : [];
+  });
+  const bestBy = (scoreOf: typeof samePaymentScore) =>
+    candidates
+      .flatMap(({ planned, movement }) => {
+        const score = scoreOf(planned, movement);
+        return score === null ? [] : { planned, movement, score };
+      })
+      .sort((a, b) => a.score - b.score)
+      .at(0);
+  const best = bestBy(samePaymentScore) ?? bestBy(largerCardPaymentScore);
 
   if (best && entered.delete(best.movement)) {
     return { event: asEntered(best.planned, best.movement), alreadyPaid: null };
@@ -1733,7 +1741,9 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
   items.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
 
   const matched = items.filter((item) => item.status === "matched");
+  // Paying a card more than it asked for is not spending more than expected.
   const positiveVariances = matched
+    .filter((item) => item.kind !== "credit_card")
     .map((item) => item.variance_minor ?? 0)
     .filter((variance) => variance > 0);
 
