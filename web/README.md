@@ -21,7 +21,7 @@ The old SQLite database is no longer the runtime source of truth. Data for the h
 
 ## Budget behavior
 
-Budget envelopes do not roll over. A new month starts with the same planned amounts as the current plan, and each envelope shows the prior month's under/over spend. The budget usage chart covers the current month and previous months; months without a saved plan are measured against the current envelope amounts.
+Budget envelopes do not roll over. A new month starts with the same planned amounts as the current plan, and each envelope shows the prior month's under/over spend. The budget usage chart covers the current month and previous months; a month without its own saved plan is measured against the last plan saved before it, or shown without one if there is none.
 
 ## Deployment model
 
@@ -29,7 +29,7 @@ Use two separate Vercel projects and two separate Neon databases.
 
 | Deployment | `FINANCE_DEPLOY_MODE` | Seed account vars | Access |
 | --- | --- | --- | --- |
-| Public portfolio demo | `demo` | `FINANCE_DEMO_EMAIL`, `FINANCE_DEMO_PASSWORD`, `FINANCE_DEMO_NAME` | Public URL, one-click read-only demo |
+| Public portfolio demo | `demo` | `FINANCE_DEMO_EMAIL`, `FINANCE_DEMO_PASSWORD`, `FINANCE_DEMO_NAME` | Public URL, read-only, no login needed |
 | Owner app | `owner` | `FINANCE_OWNER_EMAIL`, `FINANCE_OWNER_PASSWORD`, `FINANCE_OWNER_NAME` | Private, unpublicised URL |
 
 The app has no tenant isolation. Never point both deployments at the same database.
