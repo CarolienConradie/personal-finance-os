@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
-import { accountBalances } from "@/lib/finance/accounts";
+import { accountBalances } from "@/lib/finance/balances";
 
 async function createCard() {
   return prisma.account.create({
@@ -62,5 +62,24 @@ describe("setting an account balance", () => {
     await setBalance(card.id, 0);
 
     expect(await balanceOf(card.id)).toBe(0);
+  });
+
+  it("lands on the number typed when a charge is dated next week", async () => {
+    const card = await createCard();
+    await prisma.transaction.create({
+      data: {
+        accountId: card.id,
+        occurredOn: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        description: "FLIGHTS",
+        amountMinor: -30_000n,
+        direction: "debit",
+        type: "expense",
+      },
+    });
+
+    await setBalance(card.id, -50_000);
+
+    const saved = await prisma.account.findUniqueOrThrow({ where: { id: card.id } });
+    expect(saved.openingBalanceMinor).toBe(-50_000n);
   });
 });

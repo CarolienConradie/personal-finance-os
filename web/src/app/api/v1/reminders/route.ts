@@ -1,8 +1,10 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { dateKey, fromDateKey } from "@/lib/dates";
+import { accountBalances } from "@/lib/finance/balances";
 import { buildForecast, resolveForecastRange } from "@/lib/finance/cashflow";
 import { prisma } from "@/lib/db";
 import type { ForecastEvent, Reminder } from "@/lib/finance/api";
+import { owedMinor } from "@/lib/finance/net-worth";
 import { asRecord } from "@/lib/finance/serialize";
 import { toIsoString } from "@/lib/finance/serializers";
 
@@ -118,12 +120,7 @@ async function hydrateReminder(reminder: ReminderRow): Promise<Reminder> {
     });
 
     if (account) {
-      const aggregate = await prisma.transaction.aggregate({
-        where: { accountId, deletedAt: null, status: "posted" },
-        _sum: { amountMinor: true },
-      });
-      const balance = account.openingBalanceMinor + (aggregate._sum.amountMinor ?? 0n);
-      const outstanding = balance < 0n ? -balance : 0n;
+      const outstanding = owedMinor((await accountBalances([account])).get(account.id) ?? 0n);
       const strategy = typeof metadata.payment_strategy === "string"
         ? metadata.payment_strategy
         : "full_balance";

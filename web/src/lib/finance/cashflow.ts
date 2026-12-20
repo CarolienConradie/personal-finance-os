@@ -18,6 +18,8 @@ import type {
   ReconciliationData,
   ReconciliationItem,
 } from "@/lib/finance/api";
+import { accountBalances } from "@/lib/finance/balances";
+import { owedMinor } from "@/lib/finance/net-worth";
 import {
   countedStatuses,
   transferCategorySlugs,
@@ -482,8 +484,7 @@ function projectedCardOutstanding(
   events: InternalEvent[],
   asOfKey: string,
 ): bigint {
-  const balance = balances.get(accountId) ?? 0n;
-  let outstanding = balance < 0n ? -balance : 0n;
+  let outstanding = owedMinor(balances.get(accountId) ?? 0n);
 
   for (const event of events) {
     if (event.accountId !== accountId) continue;
@@ -1145,28 +1146,7 @@ export async function buildForecast(
   await settleReceivedIncome(asOfDay);
   const [settings, accounts] = await Promise.all([settingsPromise, accountsPromise]);
 
-  const balances = new Map<number, bigint>();
-  for (const account of accounts) {
-    balances.set(account.id, account.openingBalanceMinor);
-  }
-
-  if (accounts.length > 0) {
-    const accountIds = accounts.map((account) => account.id);
-    const sums = await prisma.transaction.groupBy({
-      by: ["accountId"],
-      where: {
-        deletedAt: null,
-        accountId: { in: accountIds },
-        status: "posted",
-        occurredOn: { lte: asOfDay },
-      },
-      _sum: { amountMinor: true },
-    });
-    for (const row of sums) {
-      balances.set(row.accountId, (balances.get(row.accountId) ?? 0n) + (row._sum.amountMinor ?? 0n));
-    }
-  }
-
+  const balances = await accountBalances(accounts, asOfDay);
   const chequeIds = accounts.filter((account) => account.type === "cheque").map((account) => account.id);
   const cashIds = accounts
     .filter((account) => account.type === "cheque" || account.type === "cash")

@@ -1,7 +1,8 @@
 import { connection, NextResponse } from "next/server";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { accountBalances, getAccount, mapAccount } from "@/lib/finance/accounts";
+import { getAccount, mapAccount } from "@/lib/finance/accounts";
+import { accountBalances } from "@/lib/finance/balances";
 import {
   InputError,
   dataResponse,
@@ -138,8 +139,8 @@ export async function PATCH(
         min: -99999999999,
         max: 99999999999,
       }) as number;
-      // Count the same transactions the shown balance counts, pending card
-      // charges included, so the balance lands on exactly the number typed.
+      // Shift the opening balance by the gap to the shown balance, so it lands on
+      // exactly the number typed.
       const current = (await accountBalances([account])).get(account.id) ?? account.openingBalanceMinor;
       const targetBig = BigInt(target);
       const delta = targetBig - current;

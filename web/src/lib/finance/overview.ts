@@ -17,6 +17,7 @@ import type {
   SpendingCategory,
   UpcomingPayment,
 } from "@/lib/finance/api";
+import { accountBalances } from "@/lib/finance/balances";
 
 function toMoney(value: bigint | number | null | undefined): number {
   if (value === null || value === undefined) return 0;
@@ -245,30 +246,7 @@ export async function getGoals(): Promise<Goal[]> {
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   });
 
-  const accountIds = goals
-    .map((goal) => goal.accountId)
-    .filter((id): id is number => id !== null);
-
-  const balances = new Map<number, bigint>();
-  if (accountIds.length > 0) {
-    const accounts = await prisma.account.findMany({
-      where: { id: { in: accountIds } },
-      select: { id: true, openingBalanceMinor: true },
-    });
-    const sums = await prisma.transaction.groupBy({
-      by: ["accountId"],
-      where: {
-        deletedAt: null,
-        accountId: { in: accountIds },
-        occurredOn: { lte: today },
-      },
-      _sum: { amountMinor: true },
-    });
-    const byAccount = new Map(sums.map((row) => [row.accountId, row._sum.amountMinor ?? 0n]));
-    for (const account of accounts) {
-      balances.set(account.id, account.openingBalanceMinor + (byAccount.get(account.id) ?? 0n));
-    }
-  }
+  const balances = await accountBalances(goals.flatMap((goal) => goal.account ?? []), today);
 
   return goals.map((goal) => {
     const accountBalance = goal.accountId !== null ? balances.get(goal.accountId) ?? null : null;
@@ -335,19 +313,7 @@ export async function getSavings(): Promise<SavingsData> {
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   });
 
-  const balances = new Map<number, bigint>();
-  if (accounts.length > 0) {
-    const ids = accounts.map((account) => account.id);
-    const sums = await prisma.transaction.groupBy({
-      by: ["accountId"],
-      where: { deletedAt: null, accountId: { in: ids }, occurredOn: { lte: today } },
-      _sum: { amountMinor: true },
-    });
-    const byAccount = new Map(sums.map((row) => [row.accountId, row._sum.amountMinor ?? 0n]));
-    for (const account of accounts) {
-      balances.set(account.id, account.openingBalanceMinor + (byAccount.get(account.id) ?? 0n));
-    }
-  }
+  const balances = await accountBalances(accounts, today);
 
   const taxRule = await prisma.taxYearRule.findFirst({
     where: { startsOn: { lte: today }, endsOn: { gte: today } },

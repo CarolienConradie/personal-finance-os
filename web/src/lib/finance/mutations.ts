@@ -11,25 +11,20 @@ import {
   startOfDay,
   startOfMonth,
 } from "@/lib/dates";
+import { accountBalances } from "@/lib/finance/balances";
 import { ValidationError } from "@/lib/finance/http";
-import { countedStatuses } from "@/lib/finance/shared";
 
 export async function accountBalanceMinor(accountId: number): Promise<bigint> {
   const account = await prisma.account.findFirst({
     where: { id: accountId, deletedAt: null },
-    select: { openingBalanceMinor: true },
+    select: { id: true, openingBalanceMinor: true },
   });
 
   if (!account) {
     throw new ValidationError("Account not found.", 404);
   }
 
-  const sums = await prisma.transaction.aggregate({
-    where: { accountId, deletedAt: null, status: { in: [...countedStatuses] } },
-    _sum: { amountMinor: true },
-  });
-
-  return account.openingBalanceMinor + (sums._sum.amountMinor ?? 0n);
+  return (await accountBalances([account])).get(account.id) ?? 0n;
 }
 
 function setDayOfMonth(date: Date, day: number): Date {

@@ -1,6 +1,7 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import { accountBalances, getAccounts, mapAccount } from "@/lib/finance/accounts";
+import { getAccounts, mapAccount } from "@/lib/finance/accounts";
+import { accountBalances } from "@/lib/finance/balances";
 import {
   InputError,
   dataResponse,

@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/db";
 import type { Account, CreditCardDetail, SavingsDetail } from "@/lib/finance/api";
+import { accountBalances } from "@/lib/finance/balances";
+import { owedMinor } from "@/lib/finance/net-worth";
 import {
   accountTypeLabel,
-  countedStatuses,
   metadataColor,
   paymentStrategyLabel,
   paymentStrategyValue,
@@ -55,38 +56,6 @@ export interface AccountRecord {
   creditCardDetails: CreditCardDetailRecord[];
 }
 
-export async function accountBalances(
-  accounts: Array<{ id: number; openingBalanceMinor: bigint }>,
-  asOf?: Date,
-): Promise<Map<number, bigint>> {
-  const balances = new Map<number, bigint>();
-  const ids = accounts.map((account) => account.id);
-
-  for (const account of accounts) {
-    balances.set(account.id, account.openingBalanceMinor);
-  }
-
-  if (ids.length === 0) return balances;
-
-  const sums = await prisma.transaction.groupBy({
-    by: ["accountId"],
-    where: {
-      deletedAt: null,
-      accountId: { in: ids },
-      status: { in: [...countedStatuses] },
-      ...(asOf ? { occurredOn: { lte: asOf } } : {}),
-    },
-    _sum: { amountMinor: true },
-  });
-
-  for (const row of sums) {
-    const current = balances.get(row.accountId) ?? 0n;
-    balances.set(row.accountId, current + (row._sum.amountMinor ?? 0n));
-  }
-
-  return balances;
-}
-
 export function mapSavingsDetail(detail: SavingsDetailRecord | undefined): SavingsDetail | null {
   if (!detail) return null;
   return {
@@ -105,7 +74,7 @@ export function mapCreditCardDetail(
   balance: bigint,
 ): CreditCardDetail | null {
   if (!detail) return null;
-  const outstanding = type === "credit_card" && balance < 0n ? -balance : 0n;
+  const outstanding = type === "credit_card" ? owedMinor(balance) : 0n;
   const limit = detail.creditLimitMinor;
   const available = type === "credit_card" && limit > outstanding ? limit - outstanding : 0n;
 

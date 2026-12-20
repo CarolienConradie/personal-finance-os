@@ -11,7 +11,9 @@ import {
   startOfDay,
   startOfMonth,
 } from "@/lib/dates";
+import { accountBalances, netWorthHistory } from "@/lib/finance/balances";
 import { buildForecast } from "@/lib/finance/cashflow";
+import { inCreditMinor, isDebtAccount, netWorthTotals, owedMinor } from "@/lib/finance/net-worth";
 import { nextPayday } from "@/lib/finance/payday";
 import { countedStatuses, transferCategorySlugs } from "@/lib/finance/shared";
 import { getBudget } from "@/lib/finance/budgets";
@@ -63,27 +65,6 @@ function forecastOutflows(
     }
   }
   return total;
-}
-
-async function accountBalances(accounts: Array<{ id: number; openingBalanceMinor: bigint }>, asOf: Date) {
-  const ids = accounts.map((account) => account.id);
-  const sums = await prisma.transaction.groupBy({
-    by: ["accountId"],
-    where: {
-      deletedAt: null,
-      accountId: { in: ids },
-      status: { in: [...countedStatuses] },
-      occurredOn: { lte: asOf },
-    },
-    _sum: { amountMinor: true },
-  });
-  const byAccount = new Map(sums.map((row) => [row.accountId, row._sum.amountMinor ?? 0n]));
-  return new Map(
-    accounts.map((account) => [
-      account.id,
-      account.openingBalanceMinor + (byAccount.get(account.id) ?? 0n),
-    ]),
-  );
 }
 
 /**
@@ -183,88 +164,6 @@ function spendingByCategory(
     .sort((a, b) => Number(b.amountMinor - a.amountMinor));
 }
 
-function netWorthSeries(
-  asOf: Date,
-  months: number,
-  accounts: Array<{
-    id: number;
-    type: string;
-    includeInNetWorth: boolean;
-    openingBalanceMinor: bigint;
-    openingDate: Date | null;
-  }>,
-  transactions: Array<{ accountId: number; occurredOn: Date; amountMinor: bigint }>,
-) {
-  const start = addMonthsNoOverflow(startOfMonth(asOf), -(months - 1));
-  const includedAccounts = accounts.filter((account) => account.includeInNetWorth);
-  const byMonth = new Map<string, typeof transactions>();
-
-  for (const transaction of transactions) {
-    const key = dateKey(transaction.occurredOn).slice(0, 7);
-    byMonth.set(key, [...(byMonth.get(key) ?? []), transaction]);
-  }
-
-  const balances = new Map<number, bigint>();
-  const openingApplied = new Set<number>();
-  const series: Array<{
-    month: string;
-    label: string;
-    date: Date;
-    netWorthMinor: bigint;
-    assetsMinor: bigint;
-    liabilitiesMinor: bigint;
-    savingsMinor: bigint;
-    investmentsMinor: bigint;
-  }> = [];
-
-  for (let index = 0; index < months; index++) {
-    const month = addMonthsNoOverflow(start, index);
-    const monthEnd = index === months - 1 ? asOf : endOfMonth(month);
-
-    for (const account of includedAccounts) {
-      const openingDate = account.openingDate ?? start;
-      if (!openingApplied.has(account.id) && openingDate <= monthEnd) {
-        balances.set(account.id, (balances.get(account.id) ?? 0n) + account.openingBalanceMinor);
-        openingApplied.add(account.id);
-      }
-    }
-
-    for (const transaction of byMonth.get(dateKey(month).slice(0, 7)) ?? []) {
-      balances.set(transaction.accountId, (balances.get(transaction.accountId) ?? 0n) + transaction.amountMinor);
-    }
-
-    let assets = 0n;
-    let liabilities = 0n;
-    let savings = 0n;
-    let investments = 0n;
-
-    for (const account of includedAccounts) {
-      const balance = balances.get(account.id) ?? 0n;
-      if (account.type === "credit_card" || account.type === "loan") {
-        if (balance < 0n) liabilities += -balance;
-        else assets += balance;
-      } else {
-        assets += balance;
-      }
-      if (account.type === "savings") savings += balance;
-      if (account.type === "investment") investments += balance;
-    }
-
-    series.push({
-      month: dateKey(month).slice(0, 7),
-      label: new Intl.DateTimeFormat("en-ZA", { month: "short", timeZone: "UTC" }).format(month),
-      date: monthEnd,
-      netWorthMinor: assets - liabilities,
-      assetsMinor: assets,
-      liabilitiesMinor: liabilities,
-      savingsMinor: savings,
-      investmentsMinor: investments,
-    });
-  }
-
-  return series;
-}
-
 /** How many days apart the two sides of a move between your own accounts can be dated. */
 const ownTransferDays = 3;
 
@@ -328,35 +227,6 @@ export function monthOutgoings(
   return { spentMinor: spent < 0n ? 0n : spent, paidOutMinor: paidOut };
 }
 
-/**
- * Assets, liabilities and net worth over the accounts marked "include in net worth".
- *
- * A card or loan counts what is owed as a liability. A card paid beyond its balance
- * is in credit, so that money counts as an asset instead.
- */
-export function netWorthTotals(
-  accounts: Array<{ id: number; type: string; includeInNetWorth: boolean }>,
-  balances: Map<number, bigint>,
-) {
-  let assetsMinor = 0n;
-  let liabilitiesMinor = 0n;
-
-  for (const account of accounts) {
-    if (!account.includeInNetWorth) continue;
-    const balance = balances.get(account.id) ?? 0n;
-    if (account.type === "credit_card" || account.type === "loan") {
-      if (balance < 0n) liabilitiesMinor += -balance;
-      else if (account.type === "credit_card") assetsMinor += balance;
-      continue;
-    }
-    if (netWorthAssetTypes.has(account.type)) assetsMinor += balance;
-  }
-
-  return { assetsMinor, liabilitiesMinor, netWorthMinor: assetsMinor - liabilitiesMinor };
-}
-
-const netWorthAssetTypes = new Set(["cheque", "cash", "savings", "investment"]);
-
 export async function getDashboardData(asOf?: Date) {
   await connection();
   const today = startOfDay(asOf ?? new Date());
@@ -367,9 +237,6 @@ export async function getDashboardData(asOf?: Date) {
     include: { savingsDetails: true, creditCardDetails: true },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   });
-  const netWorthAccountIds = accounts
-    .filter((account) => account.includeInNetWorth)
-    .map((account) => account.id);
   const chequeIds = accounts
     .filter((account) => account.type === "cheque")
     .map((account) => account.id);
@@ -387,8 +254,7 @@ export async function getDashboardData(asOf?: Date) {
     trailingTransactions,
     chartTransactions,
     spendingTransactions,
-    netWorthAccounts,
-    netWorthTransactions,
+    netWorthChart,
     taxRule,
     goals,
   ] = await Promise.all([
@@ -465,28 +331,7 @@ export async function getDashboardData(asOf?: Date) {
       },
       include: { category: { include: { parent: true } } },
     }),
-    prisma.account.findMany({
-      where: { includeInNetWorth: true, deletedAt: null },
-      select: {
-        id: true,
-        type: true,
-        includeInNetWorth: true,
-        openingBalanceMinor: true,
-        openingDate: true,
-      },
-    }),
-    prisma.transaction.findMany({
-      where: {
-        deletedAt: null,
-        occurredOn: {
-          gte: addMonthsNoOverflow(monthStart, -11),
-          lte: today,
-        },
-        accountId: { in: netWorthAccountIds },
-      },
-      select: { accountId: true, occurredOn: true, amountMinor: true },
-      orderBy: { occurredOn: "asc" },
-    }),
+    netWorthHistory(accounts, today, 12),
     prisma.taxYearRule.findFirst({
       where: { startsOn: { lte: today }, endsOn: { gte: today } },
     }),
@@ -532,14 +377,13 @@ export async function getDashboardData(asOf?: Date) {
   let creditCardCredit = 0n;
 
   for (const account of accounts) {
-    if (account.type !== "credit_card" && account.type !== "loan") continue;
+    if (!isDebtAccount(account.type)) continue;
     const balance = balances.get(account.id) ?? 0n;
-    if (balance < 0n) {
-      owedLiabilities += -balance;
-      if (account.type === "credit_card") creditCardOwed += -balance;
-      continue;
+    owedLiabilities += owedMinor(balance);
+    if (account.type === "credit_card") {
+      creditCardOwed += owedMinor(balance);
+      creditCardCredit += inCreditMinor(balance);
     }
-    if (account.type === "credit_card") creditCardCredit += balance;
   }
 
   // Everything you owe, on every card and loan. Spendable now takes all of it off your
@@ -670,8 +514,7 @@ export async function getDashboardData(asOf?: Date) {
   for (const account of accounts) {
     const detail = account.creditCardDetails[0];
     if (!detail || detail.creditLimitMinor <= 0n) continue;
-    const balance = balances.get(account.id) ?? 0n;
-    const outstanding = balance < 0n ? -balance : 0n;
+    const outstanding = owedMinor(balances.get(account.id) ?? 0n);
     const utilisation = Number(outstanding) / Number(detail.creditLimitMinor);
     if (utilisation >= 0.4) {
       alerts.push({
@@ -758,7 +601,7 @@ export async function getDashboardData(asOf?: Date) {
     charts: {
       incomeVsExpenses: incomeVsExpenses(today, 6, chartTransactions),
       spendingByCategory: spendingByCategory(today, spendingTransactions),
-      netWorth: netWorthSeries(today, 12, netWorthAccounts, netWorthTransactions),
+      netWorth: netWorthChart,
     },
     upcoming: forecast.events
       .filter((event) => event.date >= outlookFromKey && event.date <= outlookToKey && event.amount_minor !== 0)
@@ -777,7 +620,7 @@ export async function getDashboardData(asOf?: Date) {
       })),
     accounts: accounts.map((account) => {
       const balance = balances.get(account.id) ?? 0n;
-      const outstanding = account.type === "credit_card" && balance < 0n ? -balance : 0n;
+      const outstanding = account.type === "credit_card" ? owedMinor(balance) : 0n;
       const limit = account.creditCardDetails[0]?.creditLimitMinor ?? null;
       return {
         id: account.id,

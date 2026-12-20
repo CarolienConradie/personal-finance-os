@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db";
 import type { CreditCardData } from "@/lib/finance/api";
-import { accountBalances, mapAccount } from "@/lib/finance/accounts";
+import { mapAccount } from "@/lib/finance/accounts";
+import { accountBalances } from "@/lib/finance/balances";
+import { inCreditMinor, owedMinor } from "@/lib/finance/net-worth";
 import { toDateStringOrNull, toMoney } from "@/lib/finance/shared";
 import { mapTransaction } from "@/lib/finance/transactions";
 
@@ -18,7 +20,7 @@ export async function getCreditCards(): Promise<CreditCardData[]> {
   for (const card of cards) {
     const balance = balances.get(card.id) ?? 0n;
     const detail = card.creditCardDetails[0];
-    const outstanding = balance < 0n ? -balance : 0n;
+    const outstanding = owedMinor(balance);
     const limit = detail?.creditLimitMinor ?? 0n;
     const available = limit > outstanding ? limit - outstanding : 0n;
 
@@ -36,7 +38,7 @@ export async function getCreditCards(): Promise<CreditCardData[]> {
       utilisation_percent: limit > 0n
         ? Math.round((Number(outstanding) / Number(limit)) * 1000) / 10
         : null,
-      credit_balance_minor: toMoney(balance > 0n ? balance : 0n),
+      credit_balance_minor: toMoney(inCreditMinor(balance)),
       next_payment_due_date: toDateStringOrNull(detail?.nextPaymentDueDate),
       recent_transactions: transactions.map((transaction) => mapTransaction(transaction)),
     });

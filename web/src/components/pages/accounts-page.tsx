@@ -15,6 +15,7 @@ import { RowsSkeleton } from '@/components/ui/skeleton'
 import { AddAccountDialog } from '@/components/accounts/add-account-dialog'
 import { api, type Account } from '@/lib/finance/api'
 import { formatMoney, parseRandInput, randInputValue } from '@/lib/finance/format'
+import { isDebtAccount, netWorthTotals } from '@/lib/finance/net-worth'
 import { cn } from '@/lib/finance/utils'
 
 const icons: Record<string, LucideIcon> = {
@@ -25,9 +26,6 @@ const icons: Record<string, LucideIcon> = {
   loan: Landmark,
   cash: Wallet,
 }
-
-const assetTypes = new Set(['cheque', 'savings', 'investment', 'cash'])
-const liabilityTypes = new Set(['credit_card', 'loan'])
 
 const savingsProductTypes = [
   'other',
@@ -47,22 +45,13 @@ export function AccountsPage() {
   const accounts = data?.data ?? []
   // The totals count only the accounts marked "include in net worth", the same as the
   // dashboard. They used to add up every account, so unticking one changed nothing.
-  const counted = accounts.filter((account) => account.include_in_net_worth)
-  const leftOut = accounts.length - counted.length
-  // Only what is actually owed counts as a liability. A card paid beyond its balance
-  // sits in credit, so it adds to assets instead of inflating what you owe.
-  const liabilityAccounts = counted.filter((account) => liabilityTypes.has(account.type))
-  const liabilities = liabilityAccounts.reduce(
-    (total, account) => total + Math.max(0, -account.balance_minor),
-    0,
+  const leftOut = accounts.filter((account) => !account.include_in_net_worth).length
+  const totals = netWorthTotals(
+    accounts.map((account) => ({ ...account, includeInNetWorth: account.include_in_net_worth })),
+    new Map(accounts.map((account) => [account.id, BigInt(account.balance_minor)])),
   )
-  const liabilityCredit = liabilityAccounts.reduce(
-    (total, account) => total + Math.max(0, account.balance_minor),
-    0,
-  )
-  const assets = counted
-    .filter((account) => assetTypes.has(account.type))
-    .reduce((total, account) => total + account.balance_minor, 0) + liabilityCredit
+  const assets = Number(totals.assetsMinor)
+  const liabilities = Number(totals.liabilitiesMinor)
 
   return (
     <div className="space-y-4">
@@ -81,7 +70,7 @@ export function AccountsPage() {
         </Card>
         <Card className="p-5">
           <p className="text-[0.68rem] uppercase tracking-[0.18em] text-ink-muted/70">Net worth</p>
-          <p className="mt-3 font-display text-3xl leading-none text-emerald tnum">{formatMoney(assets - liabilities)}</p>
+          <p className="mt-3 font-display text-3xl leading-none text-emerald tnum">{formatMoney(Number(totals.netWorthMinor))}</p>
           {leftOut > 0 ? (
             <p className="mt-2 text-xs text-ink-muted">
               Leaves out {leftOut} {leftOut === 1 ? 'account' : 'accounts'} you chose not to count
@@ -131,7 +120,7 @@ export function AccountsPage() {
 
 function AccountRow({ account }: { account: Account }) {
   const Icon = icons[account.type] ?? Wallet
-  const isLiability = liabilityTypes.has(account.type)
+  const isLiability = isDebtAccount(account.type)
   // A positive balance on a card or loan means it is in credit, not that more is owed.
   const inCredit = isLiability && account.balance_minor > 0
   const owed = isLiability ? Math.max(0, -account.balance_minor) : 0
@@ -251,7 +240,7 @@ function AccountEditDialog({
   const [rate, setRate] = useState(String((account.savings_detail?.interest_rate_bps ?? 0) / 100))
   // Cards and loans are edited as the amount owed, the number the bank shows,
   // and stored as a negative balance. A minus means the account is in credit.
-  const isLiability = liabilityTypes.has(account.type)
+  const isLiability = isDebtAccount(account.type)
   const [balanceInput, setBalanceInput] = useState(
     randInputValue(isLiability ? -account.balance_minor : account.balance_minor),
   )
