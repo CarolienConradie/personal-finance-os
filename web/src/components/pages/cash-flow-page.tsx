@@ -2,18 +2,18 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addDays, format } from 'date-fns'
-import { ArrowDownLeft, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp, RotateCcw, Sparkles, Trash2, TrendingDown, TrendingUp, TriangleAlert } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronUp, RotateCcw, Sparkles, Trash2, TrendingDown, TrendingUp, TriangleAlert } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge } from '@/components/ui/badge'
-import { ObligationPanel } from '@/components/cash-flow/obligation-manager'
+import { ObligationPanel, useObligationInvalidation } from '@/components/cash-flow/obligation-manager'
 import { ReconciliationPanel } from '@/components/cash-flow/reconciliation-panel'
 import { RecurringTransferDialog } from '@/components/cash-flow/recurring-transfer-dialog'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Pagination } from '@/components/ui/pagination'
 import CashFlowLoading from '@/app/(app)/cash-flow/loading'
-import { api } from '@/lib/finance/api'
+import { api, type ForecastEvent } from '@/lib/finance/api'
 import { axisTickStyle, chartTooltipLabelStyle, chartTooltipStyle } from '@/lib/finance/chart'
 import { formatDate, formatMoney, formatMoneyCompact, titleCase } from '@/lib/finance/format'
 import { cn } from '@/lib/finance/utils'
@@ -39,6 +39,7 @@ export function CashFlowPage() {
     [now, days],
   )
   const queryClient = useQueryClient()
+  const invalidateObligations = useObligationInvalidation()
 
   const { data, isPending, isError } = useQuery({
     queryKey: ['forecast', { days }],
@@ -71,6 +72,21 @@ export function CashFlowPage() {
       ])
     },
     onError: () => toast.error('Could not restore that event.'),
+  })
+  const setPaid = useMutation({
+    // A one-off transfer has the same kind as a repeating one, so the status tells them apart.
+    mutationFn: async ({ event, paid }: { event: ForecastEvent; paid: boolean }) => {
+      const id = Number(event.reference_id)
+      if (event.status === 'unpaid') await api.updateCommitment(id, { status: paid ? 'paid' : 'unpaid' })
+      else await api.updateRecurringOccurrence(id, { status: paid ? 'paid' : 'scheduled' })
+    },
+    onSuccess: async (_result, { event, paid }) => {
+      await invalidateObligations()
+      if (!paid) toast.success('Moved back to unpaid')
+      // Once paid, an overdue bill is on no list, so this is the only way back.
+      else toast.success('Marked paid', { action: { label: 'Undo', onClick: () => setPaid.mutate({ event, paid: false }) } })
+    },
+    onError: () => toast.error('Could not update that bill.'),
   })
 
   const forecast = data?.data
@@ -261,6 +277,11 @@ export function CashFlowPage() {
                           {event.cadence_label ? ` · Learns ${event.cadence_label.toLowerCase()}` : ''}
                           {event.payment_strategy === 'median' ? ' · Based on recent median' : ''}
                         </p>
+                        {event.due_on ? (
+                          <p className="text-[0.68rem] font-medium text-terracotta">
+                            Overdue since {formatDate(event.due_on, 'd MMM')}
+                          </p>
+                        ) : null}
                       </td>
                       <td className="py-3.5 pr-4">
                         <Badge tone={event.kind === 'income' ? 'emerald' : event.kind === 'transfer' ? 'slate' : 'ochre'}>
@@ -292,6 +313,17 @@ export function CashFlowPage() {
                           >
                             <Trash2 className="size-3" />
                             Remove
+                          </button>
+                        ) : event.due_on ? (
+                          <button
+                            type="button"
+                            disabled={setPaid.isPending}
+                            aria-label={`Mark ${event.title} paid`}
+                            onClick={() => setPaid.mutate({ event, paid: true })}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line px-2.5 py-1 text-[0.68rem] font-medium text-ink-muted transition hover:border-emerald/40 hover:text-emerald disabled:opacity-50"
+                          >
+                            <Check className="size-3" />
+                            Mark paid
                           </button>
                         ) : (
                           <span className="text-[0.68rem] text-ink-muted/60">Source</span>

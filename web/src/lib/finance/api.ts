@@ -207,6 +207,8 @@ export interface UpcomingPayment {
   category_color: string | null
   status: string
   confirmed: boolean
+  /** The day an overdue bill was due. Its `date` is today. */
+  due_on: string | null
 }
 
 export interface AccountSummary {
@@ -300,6 +302,8 @@ export interface ForecastEvent {
   transaction_id?: number
   /** True when that transaction is left out of the budget. */
   exclude_from_budget?: boolean
+  /** The day an overdue bill was due. Its `date` is today, when the forecast takes it off. */
+  due_on?: string
 }
 
 export interface ForecastData {

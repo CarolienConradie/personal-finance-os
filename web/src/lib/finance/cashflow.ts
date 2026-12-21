@@ -67,6 +67,12 @@ interface InternalEvent {
   /** The transaction entered for a later date that this is, or the one that already paid it. */
   transactionId?: number;
   excludeFromBudget?: boolean;
+  /** For a bill: how many days late it is still waited for. */
+  graceDays?: number;
+  /** The day an overdue bill was due. Its `date` is today, when it is taken off instead. */
+  dueOn?: string;
+  /** True when it is listed today and has not been paid, so it still has to come off. */
+  outstanding?: boolean;
 }
 
 interface DetectedItem {
@@ -520,7 +526,7 @@ function projectedCardOutstanding(
 
   for (const event of events) {
     if (event.accountId !== accountId) continue;
-    if (event.date <= asOfKey || event.date >= dueDate) continue;
+    if ((event.date <= asOfKey && !event.outstanding) || event.date >= dueDate) continue;
     balance += event.amountMinor;
   }
 
@@ -886,6 +892,30 @@ function sameAsInferred(
   });
 }
 
+/** How many days late a bill is still waited for: up to a week, and less when the next is close. */
+function billGraceDays(daysApart: number): number {
+  if (daysApart <= 7) return 3;
+  if (daysApart <= 14) return 5;
+  return 7;
+}
+
+/**
+ * Keeps every bill that is due and not `paid` in the forecast.
+ *
+ * It used to stop coming off on its due date, paid or not. Now it is taken off today
+ * until it is paid, or is so late that it counts as missed, so bills that are never
+ * ticked off do not pile up. One entered for a later date comes off on that day instead.
+ */
+function carryUnpaidBills(events: InternalEvent[], paid: Set<InternalEvent>, today: Date): InternalEvent[] {
+  return events.map((event) => {
+    if (event.graceDays === undefined || event.transactionId !== undefined || paid.has(event)) return event;
+    const daysLate = daysUntil(fromDateKey(event.date), today);
+    if (daysLate < 0 || daysLate > event.graceDays) return event;
+    if (daysLate === 0) return { ...event, outstanding: true };
+    return { ...event, date: dateKey(today), dueOn: event.date, outstanding: true };
+  });
+}
+
 /** A transaction entered for a later date that no planned payment accounts for. */
 function enteredEvent(movement: Movement): InternalEvent {
   const { account, toAccount, category } = movement;
@@ -975,6 +1005,9 @@ function planCardPayment(
  *
  * A bill or card payment that went out before it was due is out of today's balances
  * already, so it is returned under `alreadyPaid` and not as an event.
+ *
+ * A bill that is overdue is listed today when the range includes today, and otherwise on
+ * the day it was due.
  */
 async function buildEvents(
   today: Date,
@@ -985,6 +1018,8 @@ async function buildEvents(
 ): Promise<{ events: InternalEvent[]; alreadyPaid: InternalEvent[] }> {
   const planned: InternalEvent[] = [];
   const earlier: InternalEvent[] = [];
+  // Bills paid, skipped or given up on. No guess may stand in for one of these.
+  const closed: InternalEvent[] = [];
   const readFrom = addDays(from < today ? from : today, -samePaymentDays);
   const readTo = addDays(to, samePaymentDays);
   // Something paid this week can be for a bill due a week before that, and whether that
@@ -1044,6 +1079,14 @@ async function buildEvents(
 
     const beneficiary = metadataBeneficiary(payment.metadata);
     const isTransfer = payment.transferToAccountId !== null || beneficiary !== null;
+    const slot = occurrence.scheduledDate ?? occurrence.dueDate;
+    const slotBefore = advanceFrequency(
+      payment.frequency,
+      slot,
+      -Math.max(1, payment.intervalCount),
+      payment.intervalDays,
+    );
+    const daysApart = daysUntil(slotBefore, slot);
 
     const bill: InternalEvent = {
       date: toDateString(occurrence.dueDate),
@@ -1060,21 +1103,18 @@ async function buildEvents(
       categorySlug: payment.category?.slug ?? null,
       status: "scheduled",
       confirmed: true,
+      graceDays: billGraceDays(daysApart),
     };
     if (occurrence.status === "scheduled" && occurrence.dueDate >= readFrom) planned.push(bill);
-    // One marked paid with no transaction to its name may still be what was paid for.
-    else if (occurrence.status !== "skipped" && occurrence.transactionId === null) earlier.push(bill);
+    else {
+      closed.push(bill);
+      // One marked paid with no transaction to its name may still be what was paid for.
+      if (occurrence.status !== "skipped" && occurrence.transactionId === null) earlier.push(bill);
+    }
 
     // A weekly bill added today has no record of last week's, which a payment made a few
     // days ago is more likely to be for.
-    const slot = occurrence.scheduledDate ?? occurrence.dueDate;
-    const slotBefore = advanceFrequency(
-      payment.frequency,
-      slot,
-      -Math.max(1, payment.intervalCount),
-      payment.intervalDays,
-    );
-    if (daysUntil(slotBefore, slot) <= 2 * samePaymentDays && !slots.has(slotKey(payment.id, slotBefore))) {
+    if (daysApart <= 2 * samePaymentDays && !slots.has(slotKey(payment.id, slotBefore))) {
       earlier.push({ ...bill, date: dateKey(slotBefore) });
     }
   }
@@ -1098,9 +1138,13 @@ async function buildEvents(
       categorySlug: commitment.category?.slug ?? null,
       status: "unpaid",
       confirmed: true,
+      graceDays: samePaymentDays,
     };
     if (commitment.status === "unpaid" && commitment.dueDate >= readFrom) planned.push(bill);
-    else if (commitment.transactionId === null) earlier.push(bill);
+    else {
+      closed.push(bill);
+      if (commitment.transactionId === null) earlier.push(bill);
+    }
   }
 
   for (const occurrence of incomeOccurrences) {
@@ -1129,8 +1173,9 @@ async function buildEvents(
 
   const unclaimed = new Set(futureEntries);
   const landed = new Set(landedEntries);
-  const { events, alreadyPaid }: { events: InternalEvent[]; alreadyPaid: InternalEvent[] } =
-    claimPayments(planned, earlier, unclaimed, landed);
+  const claims = claimPayments(planned, earlier, unclaimed, landed);
+  const alreadyPaid: InternalEvent[] = claims.alreadyPaid;
+  const events = to < today ? claims.events : carryUnpaidBills(claims.events, claims.paid, today);
 
   const defaultPaymentAccount = accounts.find(
     (account) => account.type === "cheque" && account.isActive,
@@ -1252,8 +1297,8 @@ async function buildEvents(
 
   for (const item of detected) {
     const amount = BigInt(-Math.abs(item.amountMinor));
-    // Looked for among what is already paid too, or the guess would take its place.
-    const known = [...events, ...alreadyPaid];
+    // Looked for among what is already paid or closed too, or the guess would take its place.
+    const known = [...events, ...alreadyPaid, ...closed];
     const guesses: InternalEvent[] = [];
 
     for (const date of item.dates) {
@@ -1282,6 +1327,8 @@ async function buildEvents(
         categorySlug: item.categorySlug,
         status: "inferred",
         confirmed: false,
+        // One is only listed today while nothing has been seen to pay it.
+        outstanding: date === dateKey(today),
       });
     }
 
@@ -1344,6 +1391,7 @@ function mapEvent(event: InternalEvent): ForecastEvent {
     payment_strategy: event.paymentStrategy,
     transaction_id: event.transactionId,
     exclude_from_budget: event.excludeFromBudget,
+    due_on: event.dueOn,
   };
 }
 
@@ -1407,13 +1455,12 @@ export async function buildForecast(
   const startingMain = sumBalances(balances, chequeIds);
   const { events, alreadyPaid } = await buildEvents(asOfDay, from, to, balances, accounts);
 
-  // Only days after today are replayed onto balances: what has already happened is
-  // in the balance the account reports. A guess is listed today only while nothing has
-  // been seen to pay it, so it has not happened and still has to come off.
+  // Only days after today are replayed onto balances: what has already happened is in
+  // the balance the account reports. A bill or guess listed today that nothing has been
+  // seen to pay has not happened, so it still has to come off.
   const eventsByDate = new Map<string, InternalEvent[]>();
   for (const event of events) {
-    const outstanding = event.kind === "detected" && event.date === asOfKey;
-    if (event.date <= asOfKey && !outstanding) continue;
+    if (event.date <= asOfKey && !event.outstanding) continue;
     const group = eventsByDate.get(event.date) ?? [];
     group.push(event);
     eventsByDate.set(event.date, group);
@@ -1618,7 +1665,8 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
   const forecastOutflows: ExpectedOutflow[] = forecast.events
     .filter((event) => event.amount_minor < 0)
     .map((event) => ({
-      date: event.date,
+      // An overdue bill was missed on the day it was due, when the range goes back that far.
+      date: event.due_on !== undefined && event.due_on >= dateKey(from) ? event.due_on : event.date,
       title: event.title,
       kind: event.kind,
       referenceId: String(event.reference_id),

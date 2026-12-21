@@ -49,7 +49,8 @@ function daysUntil(key: string): number {
 }
 
 function forecastReminder(event: ForecastEvent, index: number): Reminder {
-  const relative = relativeDay(daysUntil(event.date));
+  const dueOn = event.due_on ?? event.date;
+  const relative = `${event.due_on ? "due " : ""}${relativeDay(daysUntil(dueOn))}`;
   const inferred = event.status === "inferred" || event.kind === "detected";
   const label = event.kind === "income"
     ? "Income"
@@ -66,10 +67,10 @@ function forecastReminder(event: ForecastEvent, index: number): Reminder {
   const account = event.account_name ? ` from ${event.account_name}` : "";
 
   return {
-    id: `forecast-${event.reference_id}-${event.date}-${index}`,
+    id: `forecast-${event.reference_id}-${dueOn}-${index}`,
     title: `${label} ${relative}: ${title}`,
-    body: `${money(Math.abs(event.amount_minor))}${account}${destination} on ${prettyDate(event.date)}.${category ? ` ${category}.` : ""}`,
-    due_at: new Date(`${event.date}T12:00:00.000Z`).toISOString(),
+    body: `${money(Math.abs(event.amount_minor))}${account}${destination} ${event.due_on ? "was due " : ""}on ${prettyDate(dueOn)}.${category ? ` ${category}.` : ""}`,
+    due_at: new Date(`${dueOn}T12:00:00.000Z`).toISOString(),
     channel: "in_app",
     status: "pending",
     read_at: null,
@@ -79,7 +80,7 @@ function forecastReminder(event: ForecastEvent, index: number): Reminder {
 }
 
 function coveredByPersistedReminder(reminder: Reminder, event: ForecastEvent): boolean {
-  if (reminder.remindable_id === null || dateKey(new Date(reminder.due_at)) !== event.date) {
+  if (reminder.remindable_id === null || dateKey(new Date(reminder.due_at)) !== (event.due_on ?? event.date)) {
     return false;
   }
 

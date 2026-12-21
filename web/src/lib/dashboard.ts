@@ -614,6 +614,7 @@ export async function getDashboardData(asOf?: Date) {
         categoryColor: event.category_color,
         status: event.status,
         confirmed: event.confirmed,
+        dueOn: event.due_on ? fromDateKey(event.due_on) : null,
       })),
     accounts: accounts.map((account) => {
       const balance = balances.get(account.id) ?? 0n;

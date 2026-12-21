@@ -69,7 +69,7 @@ function nextPaymentDate(day: number): string {
   return `${candidate.getFullYear()}-${String(candidate.getMonth() + 1).padStart(2, '0')}-${String(candidate.getDate()).padStart(2, '0')}`
 }
 
-function useObligationInvalidation() {
+export function useObligationInvalidation() {
   const queryClient = useQueryClient()
 
   return async () => {

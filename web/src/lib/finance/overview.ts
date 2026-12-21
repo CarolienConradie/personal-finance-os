@@ -146,6 +146,7 @@ export async function getDashboardSummary(): Promise<DashboardData> {
     category_color: event.categoryColor,
     status: event.status,
     confirmed: event.confirmed,
+    due_on: event.dueOn ? toDateString(event.dueOn) : null,
   }));
 
   const accounts: AccountSummary[] = data.accounts.map((account) => ({

@@ -52,7 +52,11 @@ export function UpcomingPanel({ payments }: UpcomingPanelProps) {
                     </div>
                     <p className="mt-0.5 flex items-center gap-1.5 truncate text-[0.7rem] text-ink-muted">
                       <CalendarClock className="size-3 shrink-0" />
-                      {relativeDay(payment.date)} · {payment.account}
+                      {payment.due_on ? (
+                        <span className="font-medium text-terracotta">
+                          Overdue since {formatDate(payment.due_on, 'd MMM')}
+                        </span>
+                      ) : relativeDay(payment.date)} · {payment.account}
                     </p>
                   </div>
 

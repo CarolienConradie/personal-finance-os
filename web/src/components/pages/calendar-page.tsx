@@ -188,6 +188,9 @@ export function CalendarPage() {
                                 {event.status === 'estimated' ? <Badge tone="slate">Estimated</Badge> : null}
                                 {event.status === 'planned' ? <Badge tone="ochre">Planned</Badge> : null}
                                 {event.payment_strategy === 'full_balance' ? <Badge tone="emerald">Payoff</Badge> : null}
+                                {event.due_on ? (
+                                  <Badge tone="terracotta">Overdue since {formatDate(event.due_on, 'd MMM')}</Badge>
+                                ) : null}
                               </div>
                               <p className="mt-0.5 truncate text-[0.7rem] text-ink-muted">
                                 {eventLabels[event.kind] ?? titleCase(event.kind)}

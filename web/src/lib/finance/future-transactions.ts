@@ -254,8 +254,8 @@ export function paidEarly(planned: PlannedPayment, movement: Movement): boolean 
  *
  * One entered for a later date gives the payment its date and amount. One that landed
  * before the payment was due has paid it, so the payment goes under `alreadyPaid`
- * instead. One that landed on the day or after changes nothing: its day has passed, so
- * the forecast no longer takes it off.
+ * instead. One that landed on the day or after leaves the payment in `events` on its own
+ * day, and in `paid` as well, so the forecast knows not to wait for it.
  *
  * The best fits are settled first and each transaction stands for one payment only, so
  * one weekly payment entered early does not clear two weeks. `earlier` holds payments
@@ -288,6 +288,7 @@ export function claimPayments<T extends PlannedPayment>(
   }
 
   const events: T[] = [];
+  const paid = new Set<T>();
   const alreadyPaid: Array<T & { transactionId: number }> = [];
 
   for (const payment of planned) {
@@ -295,7 +296,10 @@ export function claimPayments<T extends PlannedPayment>(
     if (movement && entered.has(movement)) events.push(asEntered(payment, movement));
     else if (movement && paidEarly(payment, movement)) {
       alreadyPaid.push({ ...payment, transactionId: movement.transactionId });
-    } else events.push(payment);
+    } else {
+      events.push(payment);
+      if (movement) paid.add(payment);
+    }
   }
 
   for (const movement of taken) {
@@ -303,7 +307,7 @@ export function claimPayments<T extends PlannedPayment>(
     landed.delete(movement);
   }
 
-  return { events, alreadyPaid };
+  return { events, paid, alreadyPaid };
 }
 
 function daysApart(a: string, b: string): number {

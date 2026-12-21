@@ -61,6 +61,7 @@ export function reservedForMonth(
     account_id: number | null;
     transaction_id?: number;
     exclude_from_budget?: boolean;
+    due_on?: string;
   }>,
   spending: Array<{
     id: number;
@@ -97,7 +98,7 @@ export function reservedForMonth(
     .sort((a, b) => Math.abs(b.amount_minor) - Math.abs(a.amount_minor));
 
   for (const event of settleable) {
-    const due = new Date(`${event.date}T00:00:00.000Z`).getTime();
+    const due = new Date(`${event.due_on ?? event.date}T00:00:00.000Z`).getTime();
     const owed = BigInt(Math.abs(event.amount_minor));
     const tolerance = owed / 10n > 500n ? owed / 10n : 500n;
     const words = descriptionWords(event.title);
