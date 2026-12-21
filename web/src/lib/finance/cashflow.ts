@@ -837,6 +837,12 @@ function inferredEventToleranceDays(cadenceLabel: string): number {
   return 14;
 }
 
+/**
+ * Whether a payment guessed from past ones is already among `events`.
+ *
+ * A bill set against one account but paid from another is guessed on the account that
+ * pays it, so a bill on another account counts too, when its amount is within a fifth.
+ */
 function isDuplicateInferredEvent(
   item: DetectedItem,
   amount: bigint,
@@ -848,13 +854,15 @@ function isDuplicateInferredEvent(
   const words = merchantWords(item.name);
 
   return events.some((event) => {
-    if (event.accountId !== item.accountId) return false;
+    const sameAccount = event.accountId === item.accountId;
+    if (!sameAccount && event.toAccountId !== null) return false;
     // Money back from the same shop is not the payment.
     if (event.amountMinor > 0n) return false;
 
+    const spread = sameAccount ? 0.35 : 0.2;
     const eventMagnitude = Math.abs(Number(event.amountMinor));
-    if (eventMagnitude < Math.round(magnitude * 0.65)) return false;
-    if (eventMagnitude > Math.round(magnitude * 1.35)) return false;
+    if (eventMagnitude < Math.round(magnitude * (1 - spread))) return false;
+    if (eventMagnitude > Math.round(magnitude * (1 + spread))) return false;
 
     const eventDate = startOfDay(fromDateKey(event.date));
     const days = Math.abs(Math.round((eventDate.getTime() - date.getTime()) / 86400000));

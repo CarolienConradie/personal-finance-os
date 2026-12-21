@@ -43,7 +43,7 @@ A payment guessed from past ones that repeat. Entering it yourself replaces the 
 _Avoid_: Detected payment, recurring payment
 
 **Same payment**:
-A transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. A card payment can also be for more than the card asked for, when the money is known to go to that card by the due date. A future transaction shows once, with the date and amount entered, and one transaction stands for one payment.
+A transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. A payment from another account counts too, on firmer ground: a bill needs a word of its name in common, and a transfer or card payment has to reach the account planned. One from the payment's own account comes first, and money moved between your own accounts never pays a bill. A card payment can also be for more than the card asked for, when the money is known to go to that card by the due date. A future transaction shows once, with the date and amount entered, and one transaction stands for one payment.
 _Avoid_: Duplicate, match
 
 **Paid early**:

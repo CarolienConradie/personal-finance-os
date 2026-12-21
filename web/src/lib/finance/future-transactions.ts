@@ -7,6 +7,9 @@ import { merchantWords, normaliseDetectedDescription, ownTransferDays, toDateStr
 /** How many days apart a transaction and a planned payment can be and still be the same. */
 export const samePaymentDays = 7;
 
+/** Puts every fit from another account after every fit from the payment's own account. */
+const otherAccountRank = 1_000_000_000_000;
+
 interface MovementAccount {
   id: number;
   name: string;
@@ -168,6 +171,11 @@ function sharesName(planned: PlannedPayment, description: string): boolean {
  * within a fifth, and either a word of the name or the exact amount matches. Pay needs
  * no name: banks rarely word it the way you do. A planned transfer or card payment can
  * also be entered from the other side, as money arriving in the account it goes to.
+ *
+ * Money leaving another account can be the payment too, but only on firmer ground: a bill
+ * needs a word of its name in common, and a transfer or card payment has to reach the
+ * account it was planned for. Money moved between your own accounts never pays a bill,
+ * however it is named. Fits from the payment's own account always come first.
  */
 export function samePaymentScore(planned: PlannedPayment, movement: Movement): number | null {
   if (movement.settled) return null;
@@ -177,7 +185,13 @@ export function samePaymentScore(planned: PlannedPayment, movement: Movement): n
     && (movement.amountMinor < 0n) === (planned.amountMinor < 0n)
     && (to === null || planned.toAccountId === null || to === planned.toAccountId);
   const arrivesWherePlanned = movement.account.id === planned.toAccountId && movement.amountMinor > 0n;
-  if (!leavesSameAccount && !arrivesWherePlanned) return null;
+  const leavesAnotherAccount = !leavesSameAccount
+    && !arrivesWherePlanned
+    && movement.account.id !== planned.accountId
+    && movement.amountMinor < 0n
+    && planned.amountMinor < 0n
+    && (planned.toAccountId === null ? to === null && movement.type !== "transfer" : to === planned.toAccountId);
+  if (!leavesSameAccount && !arrivesWherePlanned && !leavesAnotherAccount) return null;
 
   const days = daysApart(planned.date, movement.date);
   if (days > samePaymentDays) return null;
@@ -188,9 +202,9 @@ export function samePaymentScore(planned: PlannedPayment, movement: Movement): n
 
   const named = (to !== null && to === planned.toAccountId) || sharesName(planned, movement.title);
   const isPay = planned.kind === "income" && ["income", "interest"].includes(movement.type);
-  if (!named && gap > 0n && !isPay) return null;
+  if (!named && (gap > 0n || leavesAnotherAccount) && !isPay) return null;
 
-  return days * 100_000 + Number(gap) - (named ? 400_000 : 0);
+  return (leavesAnotherAccount ? otherAccountRank : 0) + days * 100_000 + Number(gap) - (named ? 400_000 : 0);
 }
 
 /**
@@ -210,11 +224,16 @@ export function largerCardPaymentScore(planned: PlannedPayment, movement: Moveme
   return samePaymentScore({ ...planned, amountMinor: -paid }, movement);
 }
 
-/** The planned payment as it was entered: its own name, on the entered date for the entered amount. */
+/**
+ * The planned payment as it was entered: its own name, on the entered date for the entered
+ * amount, and from the account it was entered on.
+ */
 export function asEntered<T extends PlannedPayment>(planned: T, movement: Movement) {
   const amount = magnitude(movement.amountMinor);
+  const fromAnotherAccount = movement.amountMinor < 0n && movement.account.id !== planned.accountId;
   return {
     ...planned,
+    ...(fromAnotherAccount ? { accountId: movement.account.id, accountName: movement.account.name } : {}),
     date: movement.date,
     amountMinor: planned.amountMinor < 0n ? -amount : amount,
     toAccountId: planned.toAccountId ?? movement.toAccount?.id ?? null,

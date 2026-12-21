@@ -216,7 +216,7 @@ describe("a transaction that is the same payment as a planned one", () => {
     ["the name and the amount both differ", 10, -52_000, "Wifi", "cheque"],
     ["the amount is more than a fifth out", 10, -61_000, "Northwind", "cheque"],
     ["it is more than seven days away", 2, -50_000, "Northwind", "cheque"],
-    ["it is on another account", 10, -50_000, "Northwind", "other"],
+    ["it is on another account under another name", 10, -50_000, "Wifi", "other"],
     ["the money comes in", 10, 50_000, "Northwind", "cheque"],
   ])("keeps both when %s", async (_reason, days, amount, description, where) => {
     const cheque = await createAccount("Cheque");
@@ -630,7 +630,7 @@ describe("a bill paid before its due date", () => {
     ["the name and the amount both differ", -2, -52_000, "Wifi", "cheque"],
     ["the amount is more than a fifth out", -2, -61_000, "Northwind", "cheque"],
     ["it is more than seven days early", -3, -50_000, "Northwind", "cheque"],
-    ["it is on another account", -2, -50_000, "Northwind", "other"],
+    ["it is on another account under another name", -2, -50_000, "Wifi", "other"],
     ["the money comes in", -2, 50_000, "Northwind", "cheque"],
   ])("stays in when %s", async (_reason, days, amount, description, where) => {
     const cheque = await createAccount("Cheque");
@@ -997,6 +997,107 @@ describe("a card payment for more than the card asks for", () => {
 
     expect(items).toMatchObject([{ status: "matched", forecast_minor: 40_000, actual_minor: 200_000 }]);
     expect(summary.variable_spend_buffer_minor).toBe(0);
+  });
+});
+
+describe("a payment from another account", () => {
+  it("covers a bill paid early, when the name matches", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(20, 0);
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    const paid = await enter(card.id, 0, -52_000, "NORTHWIND DEBIT");
+
+    const forecast = await forecastFor(25);
+
+    expect(forecast.events.map((event) => [event.date, event.title, event.amount_minor])).toEqual([
+      [key(20), "Credit card payoff", -52_000],
+    ]);
+    expect(forecast.already_paid).toMatchObject([{ date: key(5), title: "Northwind Internet", transaction_id: paid.id }]);
+    expect(forecast.ending_main_minor).toBe(948_000);
+  });
+
+  it("shows a bill once, on the account and day entered", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(20, 0);
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    await enter(card.id, 3, -50_000, "Northwind");
+
+    const forecast = await forecastFor(25);
+
+    expect(forecast.events).toMatchObject([
+      { date: key(3), title: "Northwind Internet", amount_minor: -50_000, account_name: "Blue card" },
+      { date: key(20), title: "Credit card payoff", amount_minor: -50_000 },
+    ]);
+    expect(forecast.ending_main_minor).toBe(950_000);
+  });
+
+  it("takes a payment from the bill's own account first", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(20, 0);
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    const own = await enter(cheque.id, -2, -50_000, "Northwind");
+    await enter(card.id, 4, -50_000, "Northwind");
+
+    const forecast = await forecastFor(25);
+
+    expect(forecast.already_paid).toMatchObject([{ transaction_id: own.id }]);
+    expect(forecast.events.map((event) => event.title)).toEqual(["Northwind", "Credit card payoff"]);
+  });
+
+  it.each([
+    ["both sides are in", true],
+    ["only the money out is in", false],
+  ])("does not cover a bill when money moved between your own accounts and %s", async (_which, both) => {
+    const cheque = await createAccount("Cheque");
+    const savings = await createAccount("Savings", "savings", 500_000n);
+    await createBill(cheque.id, 5, 800_000, "Rent");
+    await enter(savings.id, 0, -800_000, "Rent", { type: "transfer" });
+    if (both) await enter(cheque.id, 0, 800_000, "Rent", { type: "transfer" });
+
+    expect(await eventsFor(10)).toEqual([[key(5), "Rent", -800_000]]);
+  });
+
+  it("covers a card's minimum paid from savings", async () => {
+    await createAccount("Cheque");
+    const savings = await createAccount("Savings", "savings", 500_000n);
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await enter(savings.id, 0, -40_000, "Banking app", { type: "transfer" });
+    await enter(card.id, 0, 40_000, "Payment received", { type: "transfer" });
+
+    expect(await eventsFor(10)).toEqual([]);
+    expect(await mainBalanceOn(10)).toBe(1_000_000);
+  });
+
+  it("does not take a purchase on the card for its minimum", async () => {
+    await createAccount("Cheque");
+    const card = await createCard(4, 300_000, "minimum", 40_000);
+    await enter(card.id, 0, -40_000, "Card purchase Grocer");
+
+    expect(await eventsFor(10)).toEqual([[key(4), "Credit card payment due", -40_000]]);
+  });
+
+  it("covers a transfer that reaches the account planned", async () => {
+    const cheque = await createAccount("Cheque");
+    const savings = await createAccount("Savings", "savings", 0n);
+    const market = await createAccount("Money market", "savings", 500_000n);
+    await createBill(cheque.id, 4, 100_000, "Rainy day", { transferToAccountId: savings.id });
+    await enter(market.id, 0, -100_000, "To savings", { type: "transfer" });
+    await enter(savings.id, 0, 100_000, "From money market", { type: "transfer" });
+
+    expect(await eventsFor(10)).toEqual([]);
+    expect(await mainBalanceOn(10)).toBe(1_000_000);
+  });
+
+  it("lists a bill you always pay by card once, not again as a guess", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(20, 150_000);
+    await createBill(cheque.id, 5, 50_000, "Northwind Internet");
+    for (const days of [-88, -57, -26]) await enter(card.id, days, -50_000, "NORTHWIND");
+
+    expect((await forecastFor(25)).events.map((event) => event.title)).toEqual([
+      "Northwind Internet",
+      "Credit card payoff",
+    ]);
   });
 });
 
