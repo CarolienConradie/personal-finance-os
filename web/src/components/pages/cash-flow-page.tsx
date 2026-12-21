@@ -285,9 +285,9 @@ export function CashFlowPage() {
                           <button
                             type="button"
                             disabled={removeEvent.isPending}
-                            onClick={() =>
-                              removeEvent.mutate(event.pattern_key ?? String(event.reference_id).replace(/^detected:/, ''))
-                            }
+                            onClick={() => {
+                              if (event.pattern_key) removeEvent.mutate(event.pattern_key)
+                            }}
                             className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[0.68rem] font-medium text-ink-muted transition hover:border-terracotta/40 hover:text-terracotta disabled:opacity-50"
                           >
                             <Trash2 className="size-3" />

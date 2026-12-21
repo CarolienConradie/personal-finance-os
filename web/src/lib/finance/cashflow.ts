@@ -74,7 +74,8 @@ interface DetectedItem {
   name: string;
   amountMinor: number;
   cadenceLabel: string;
-  nextDate: string;
+  /** Every day it is expected, soonest first. */
+  dates: string[];
   accountId: number;
   accountName: string;
   category: string | null;
@@ -584,7 +585,8 @@ function cadenceLabel(cadence: string): string {
 }
 
 /**
- * When an inferred payment is next due.
+ * The days an inferred payment is due, from the next one up to `until`. The next one is
+ * always given, even when it is after `until`.
  *
  * `lastDate` is the latest payment seen, so a due date after it that has arrived with
  * nothing to show for it is still outstanding, not skipped. Card fees charged on the
@@ -594,15 +596,16 @@ function cadenceLabel(cadence: string): string {
  *
  * So an outstanding payment stays due, shown as due today, until it is seen. Only once
  * it is more than `graceDays` late is it taken as skipped, and the one after forecast
- * instead.
+ * instead. The ones that follow keep to their own days, however late this one is.
  */
-export function nextDateForCadence(
+export function datesForCadence(
   cadence: string,
   day: number,
   today: Date,
   lastDate: Date,
   graceDays: number,
-): Date {
+  until: Date,
+): Date[] {
   const advance = (date: Date): Date => {
     if (cadence === "weekly") return addDays(date, 7);
     if (cadence === "fortnightly") return addDays(date, 14);
@@ -615,7 +618,12 @@ export function nextDateForCadence(
   while (candidate < lapsed) {
     candidate = advance(candidate);
   }
-  return candidate < today ? today : candidate;
+
+  const dates = [candidate < today ? today : candidate];
+  for (candidate = advance(candidate); candidate <= until; candidate = advance(candidate)) {
+    dates.push(candidate);
+  }
+  return dates;
 }
 
 /**
@@ -730,7 +738,7 @@ function displayName(transactions: TransactionWithRelations[], key: string): str
   return titleCase(winner.label.toLowerCase());
 }
 
-async function detectRecurring(today: Date): Promise<DetectedItem[]> {
+async function detectRecurring(today: Date, until: Date): Promise<DetectedItem[]> {
   const recentCutoff = addDays(today, -180);
   const [transactions, dismissedRows] = await Promise.all([
     prisma.transaction.findMany({
@@ -815,9 +823,14 @@ async function detectRecurring(today: Date): Promise<DetectedItem[]> {
       name: displayName(recent, key),
       amountMinor: typical,
       cadenceLabel: cadenceLabel(cadence),
-      nextDate: toDateString(
-        nextDateForCadence(cadence, day, today, seenOn, inferredEventToleranceDays(cadenceLabel(cadence))),
-      ),
+      dates: datesForCadence(
+        cadence,
+        day,
+        today,
+        seenOn,
+        inferredEventToleranceDays(cadenceLabel(cadence)),
+        until,
+      ).map(toDateString),
       accountId: account.id,
       accountName: account.name,
       category: category?.name ?? null,
@@ -826,34 +839,34 @@ async function detectRecurring(today: Date): Promise<DetectedItem[]> {
     });
   }
 
-  results.sort((a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name));
+  results.sort((a, b) => a.dates[0].localeCompare(b.dates[0]) || a.name.localeCompare(b.name));
   return results;
 }
 
 function inferredEventToleranceDays(cadenceLabel: string): number {
   if (cadenceLabel === "Weekly") return 3;
-  if (cadenceLabel === "Fortnightly") return 5;
-  if (cadenceLabel === "Quarterly") return 20;
+  if (cadenceLabel === "Every 2 weeks") return 5;
+  if (cadenceLabel === "Every 3 months") return 20;
   return 14;
 }
 
 /**
- * Whether a payment guessed from past ones is already among `events`.
+ * The one of `events` that a payment guessed from past ones already is, if any.
  *
  * A bill set against one account but paid from another is guessed on the account that
  * pays it, so a bill on another account counts too, when its amount is within a fifth.
  */
-function isDuplicateInferredEvent(
+function sameAsInferred(
   item: DetectedItem,
   amount: bigint,
   date: Date,
   events: InternalEvent[],
-): boolean {
+): InternalEvent | undefined {
   const magnitude = Math.abs(Number(amount));
   const toleranceDays = inferredEventToleranceDays(item.cadenceLabel);
   const words = merchantWords(item.name);
 
-  return events.some((event) => {
+  return events.find((event) => {
     const sameAccount = event.accountId === item.accountId;
     if (!sameAccount && event.toAccountId !== null) return false;
     // Money back from the same shop is not the payment.
@@ -1015,7 +1028,7 @@ async function buildEvents(
       where: { nextPaymentDueDate: { not: null } },
       include: { account: true },
     }),
-    detectRecurring(today),
+    detectRecurring(today, readTo),
     futureMovements(accounts, today, readTo),
     landedPayments(accounts, addDays(earlierFrom, -samePaymentDays), today),
   ]);
@@ -1238,38 +1251,64 @@ async function buildEvents(
   const unguessed = new Set(unclaimed);
 
   for (const item of detected) {
-    const date = startOfDay(fromDateKey(item.nextDate));
-    if (date < readFrom || date > readTo) continue;
-
     const amount = BigInt(-Math.abs(item.amountMinor));
     // Looked for among what is already paid too, or the guess would take its place.
-    if (isDuplicateInferredEvent(item, amount, date, [...events, ...alreadyPaid])) continue;
+    const known = [...events, ...alreadyPaid];
+    const guesses: InternalEvent[] = [];
 
-    const guess: InternalEvent = {
-      date: item.nextDate,
-      title: item.name,
-      kind: "detected",
-      cadenceLabel: item.cadenceLabel,
-      referenceId: `detected:${item.key}`,
-      patternKey: item.key,
-      amountMinor: amount,
-      accountId: item.accountId,
-      accountName: item.accountName,
-      toAccountId: null,
-      toAccountName: null,
-      category: item.category,
-      categoryColor: item.categoryColor,
-      categorySlug: item.categorySlug,
-      status: "inferred",
-      confirmed: false,
-    };
-    const known = [...unguessed].find(
-      (movement) =>
-        isDuplicateInferredEvent(item, amount, date, [enteredEvent(movement)])
-        || samePaymentScore(guess, movement) !== null,
-    );
-    if (known) unguessed.delete(known);
-    else events.push(guess);
+    for (const date of item.dates) {
+      const day = startOfDay(fromDateKey(date));
+      if (day < readFrom || day > readTo) continue;
+
+      const same = sameAsInferred(item, amount, day, known);
+      // A bill has a schedule of its own, so guessing on would outlive its end date.
+      if (same?.kind === "recurring" || same?.kind === "transfer") break;
+      if (same) continue;
+
+      guesses.push({
+        date,
+        title: item.name,
+        kind: "detected",
+        cadenceLabel: item.cadenceLabel,
+        referenceId: `detected:${item.key}:${date}`,
+        patternKey: item.key,
+        amountMinor: amount,
+        accountId: item.accountId,
+        accountName: item.accountName,
+        toAccountId: null,
+        toAccountName: null,
+        category: item.category,
+        categoryColor: item.categoryColor,
+        categorySlug: item.categorySlug,
+        status: "inferred",
+        confirmed: false,
+      });
+    }
+
+    // Each entered one replaces the guess nearest to it, so next week's leaves this week's.
+    const replaced = new Set<InternalEvent>();
+    const replacements = guesses
+      .flatMap((guess) => {
+        const day = startOfDay(fromDateKey(guess.date));
+        return [...unguessed]
+          .filter(
+            (movement) =>
+              sameAsInferred(item, amount, day, [enteredEvent(movement)])
+              || samePaymentScore(guess, movement) !== null,
+          )
+          .map((movement) => ({
+            guess,
+            movement,
+            days: Math.abs(daysUntil(day, fromDateKey(movement.date))),
+          }));
+      })
+      .sort((a, b) => a.days - b.days);
+    for (const { guess, movement } of replacements) {
+      if (replaced.has(guess) || !unguessed.delete(movement)) continue;
+      replaced.add(guess);
+    }
+
+    events.push(...guesses.filter((guess) => !replaced.has(guess)));
   }
 
   for (const movement of unclaimed) events.push(enteredEvent(movement));
@@ -1369,10 +1408,12 @@ export async function buildForecast(
   const { events, alreadyPaid } = await buildEvents(asOfDay, from, to, balances, accounts);
 
   // Only days after today are replayed onto balances: what has already happened is
-  // in the balance the account reports.
+  // in the balance the account reports. A guess is listed today only while nothing has
+  // been seen to pay it, so it has not happened and still has to come off.
   const eventsByDate = new Map<string, InternalEvent[]>();
   for (const event of events) {
-    if (event.date <= asOfKey) continue;
+    const outstanding = event.kind === "detected" && event.date === asOfKey;
+    if (event.date <= asOfKey && !outstanding) continue;
     const group = eventsByDate.get(event.date) ?? [];
     group.push(event);
     eventsByDate.set(event.date, group);

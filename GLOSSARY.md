@@ -39,7 +39,7 @@ A bill, transfer, expected pay or card payment the forecast adds by itself.
 _Avoid_: Expected transaction
 
 **Inferred payment**:
-A payment guessed from past ones that repeat. Entering it yourself replaces the guess.
+A payment guessed from past ones that repeat, listed for every time it is expected. One that is due and has not been seen stays listed today and comes off the projected balance until it is seen, or is late enough to count as skipped. Entering it yourself replaces the nearest guess, and a bill for the same payment replaces them all from then on.
 _Avoid_: Detected payment, recurring payment
 
 **Same payment**:

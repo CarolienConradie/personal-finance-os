@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  datesForCadence,
   lastSeenOn,
-  nextDateForCadence,
   receivedIncomeMatch,
   staleIncomeOccurrences,
 } from "@/lib/finance/cashflow";
@@ -9,10 +9,14 @@ import {
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const key = (date: Date) => date.toISOString().slice(0, 10);
 
-describe("nextDateForCadence", () => {
+describe("datesForCadence", () => {
+  /** Only the next one, by not looking past today. */
+  const next = (cadence: string, dayOfMonth: number, today: string, lastSeen: string, grace: number) =>
+    key(datesForCadence(cadence, dayOfMonth, day(today), day(lastSeen), grace, day(today))[0]);
+
   // A card fee charged on the last day of every month, last seen on 31 October.
   const monthEndFee = (today: string, grace = 14) =>
-    key(nextDateForCadence("monthly", 31, day(today), day("2026-10-31"), grace));
+    next("monthly", 31, today, "2026-10-31", grace);
 
   it("keeps a payment due today that has not been seen yet", () => {
     expect(monthEndFee("2026-11-30")).toBe("2026-11-30");
@@ -32,19 +36,23 @@ describe("nextDateForCadence", () => {
   });
 
   it("moves on to the next one once the payment is seen", () => {
-    expect(
-      key(nextDateForCadence("monthly", 31, day("2026-11-30"), day("2026-11-30"), 14)),
-    ).toBe("2026-12-31");
+    expect(next("monthly", 31, "2026-11-30", "2026-11-30", 14)).toBe("2026-12-31");
   });
 
   it("uses the cadence's own grace for weekly payments", () => {
     // Last seen Monday 23 November, so due Monday 30 November.
-    const weekly = (today: string) =>
-      key(nextDateForCadence("weekly", 23, day(today), day("2026-11-23"), 3));
+    const weekly = (today: string) => next("weekly", 23, today, "2026-11-23", 3);
 
     expect(weekly("2026-11-30")).toBe("2026-11-30");
     expect(weekly("2026-12-03")).toBe("2026-12-03");
     expect(weekly("2026-12-04")).toBe("2026-12-07");
+  });
+
+  it("repeats on its own day, whatever the length of the month", () => {
+    const dates = datesForCadence("monthly", 31, day("2026-12-03"), day("2026-10-31"), 14, day("2027-03-31"));
+
+    // November's is late, so it shows today, and the rest keep to the end of the month.
+    expect(dates.map(key)).toEqual(["2026-12-03", "2026-12-31", "2027-01-31", "2027-02-28", "2027-03-31"]);
   });
 });
 
