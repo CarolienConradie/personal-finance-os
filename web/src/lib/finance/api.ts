@@ -304,6 +304,13 @@ export interface ForecastEvent {
   exclude_from_budget?: boolean
   /** The day an overdue payment was due. Its `date` is today, when the forecast takes it off. */
   due_on?: string
+  /** For a card payment: every transaction that has gone towards it, and how much they were to pay. */
+  paid_so_far?: {
+    title: string
+    due_on: string
+    asked_minor: Money
+    transactions: Array<{ id: number; amount_minor: Money }>
+  }
 }
 
 export interface ForecastData {

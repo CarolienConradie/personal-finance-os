@@ -76,6 +76,16 @@ interface InternalEvent {
   dueOn?: string;
   /** True when it is listed today and has not been paid, so it still has to come off. */
   outstanding?: boolean;
+  paidSoFar?: PaidSoFar;
+}
+
+/** The money that has gone towards a card payment, in however many parts. */
+interface PaidSoFar {
+  title: string;
+  dueOn: string;
+  /** How much of what the card asked for these were to pay. The rest is still listed. */
+  askedMinor: bigint;
+  movements: Movement[];
 }
 
 interface DetectedItem {
@@ -981,6 +991,8 @@ function withoutLaterPurchases(
  * Failing both, all the money paid to the card for this due date is added up and taken
  * off what it asked for. What is left, if anything, is still to be paid. The usual amount
  * is only a guess, so within a fifth of it is near enough.
+ *
+ * Whichever it is, `paidSoFar` names every transaction that has gone towards it.
  */
 function planCardPayment(
   due: CardDue,
@@ -1008,30 +1020,49 @@ function planCardPayment(
   const best = bestBy(samePaymentScore)
     ?? bestBy((planned, movement) => largerCardPaymentScore(planned, movement, due.today));
 
-  if (best && entered.delete(best.movement)) {
-    return { event: asEntered(best.planned, best.movement), alreadyPaid: null };
-  }
-  if (best) {
-    landed.delete(best.movement);
-    return { event: null, alreadyPaid: { ...best.planned, transactionId: best.movement.transactionId } };
-  }
-
   const isPart = (movement: Movement) => paidTowardsCard(due, movement);
   const landedParts = allLanded.filter(isPart);
-  const parts = [...landedParts, ...[...entered].filter(isPart)];
-  const asked = plan(
-    [...entered].filter((movement) => !isPart(movement)),
-    landedParts.reduce(beforeCardPayment, balances),
-  );
+  const enteredParts = [...entered].filter(isPart);
+  // Money going out is below zero, and these totals are not.
+  const totalOf = (movements: Movement[]) =>
+    movements.reduce((total, movement) => total - movement.amountMinor, 0n);
+  const askedBefore = (paid: Movement[]) =>
+    plan([...entered].filter((movement) => !isPart(movement)), paid.reduce(beforeCardPayment, balances));
+  const paidSoFar = (title: string, askedMinor: bigint, paid: Movement[]): PaidSoFar => {
+    // A planned transfer to the card is a payment of its own, so what it paid is left out.
+    const movements = paid.filter((movement) => landed.has(movement));
+    const byTransfers = totalOf(paid) - totalOf(movements);
+    return { title, dueOn: due.dueOn, askedMinor: maxBigInt(0n, askedMinor - byTransfers), movements };
+  };
+  const partPaid = (planned: InternalEvent): InternalEvent =>
+    ({ ...planned, paidSoFar: paidSoFar(planned.title, totalOf(landedParts), landedParts) });
+  const fullyPaid = (planned: InternalEvent, transactionId: number, paid: Movement[]): InternalEvent => {
+    const asked = -(askedBefore(paid) ?? planned).amountMinor;
+    // What is entered for later is listed by itself, so it was not for these to pay.
+    const askedMinor = maxBigInt(asked - totalOf(enteredParts), minBigInt(asked, totalOf(paid)));
+    return { ...planned, transactionId, paidSoFar: paidSoFar(planned.title, askedMinor, paid) };
+  };
+
+  if (best && entered.delete(best.movement)) {
+    return { event: asEntered(partPaid(best.planned), best.movement), alreadyPaid: null };
+  }
+  if (best) {
+    const paid = [...new Set([best.movement, ...landedParts])];
+    const alreadyPaid = fullyPaid(best.planned, best.movement.transactionId, paid);
+    landed.delete(best.movement);
+    return { event: null, alreadyPaid };
+  }
+
+  const asked = askedBefore(landedParts);
   if (!asked) return { event: null, alreadyPaid: null };
 
   // Both are money going out, so below zero.
-  const left = parts.reduce((total, movement) => total - movement.amountMinor, asked.amountMinor);
+  const left = asked.amountMinor + totalOf([...landedParts, ...enteredParts]);
   const nearEnough = asked.paymentStrategy === "median" ? asked.amountMinor / 5n : 0n;
-  if (left < nearEnough) return { event: { ...asked, amountMinor: left }, alreadyPaid: null };
+  if (left < nearEnough) return { event: { ...partPaid(asked), amountMinor: left }, alreadyPaid: null };
 
-  const [largest] = landedParts.sort((a, b) => Number(a.amountMinor - b.amountMinor));
-  return { event: null, alreadyPaid: largest ? { ...asked, transactionId: largest.transactionId } : null };
+  const [largest] = [...landedParts].sort((a, b) => Number(a.amountMinor - b.amountMinor));
+  return { event: null, alreadyPaid: largest ? fullyPaid(asked, largest.transactionId, landedParts) : null };
 }
 
 /**
@@ -1485,6 +1516,15 @@ function mapEvent(event: InternalEvent): ForecastEvent {
     transaction_id: event.transactionId,
     exclude_from_budget: event.excludeFromBudget,
     due_on: event.dueOn,
+    paid_so_far: event.paidSoFar && {
+      title: event.paidSoFar.title,
+      due_on: event.paidSoFar.dueOn,
+      asked_minor: toMoney(event.paidSoFar.askedMinor),
+      transactions: event.paidSoFar.movements.map((movement) => ({
+        id: movement.transactionId,
+        amount_minor: toMoney(-movement.amountMinor),
+      })),
+    },
   };
 }
 
@@ -1686,8 +1726,8 @@ interface ExpectedOutflow {
   forecastMinor: number;
   accountId: number | null;
   accountName: string | null;
-  /** The transaction an obligation points at, when it has one. */
-  linkedTransactionId: number | null;
+  /** The transactions known to be it: what an obligation points at, or a card payment's parts. */
+  linkedTransactionIds: number[];
   /** True when this came from an obligation that is already marked paid. */
   settled: boolean;
   /** True when it was entered for a later date, so nothing that has happened is it. */
@@ -1766,28 +1806,60 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       forecastMinor: Math.abs(event.amount_minor),
       accountId: event.account_id,
       accountName: event.account_name ?? null,
-      linkedTransactionId: null,
+      linkedTransactionIds: [],
       settled: false,
       entered: event.transaction_id !== undefined,
     }));
 
-  // One paid before the range has nothing here to match, and is no longer waited for.
-  const inRange = new Set(actualRows.map((row) => row.id));
-  for (const event of forecast.already_paid) {
-    if (event.date < dateKey(from) || event.date > dateKey(to)) continue;
-    if (event.transaction_id === undefined || !inRange.has(event.transaction_id)) continue;
+  const isInRange = (day: string) => day >= dateKey(from) && day <= dateKey(to);
+  const isLinked = (id: number | null | undefined): id is number => id !== null && id !== undefined;
+  // One transaction stands for one payment, and a bill that names it comes first.
+  const free = new Set(actualRows.map((row) => row.id));
+  for (const { transactionId } of [...settledOccurrences, ...settledCommitments]) {
+    if (isLinked(transactionId)) free.delete(transactionId);
+  }
+
+  const paidOutflow = (event: ForecastEvent, title: string, date: string, askedMinor: number, ids: number[]) => {
+    for (const id of ids) free.delete(id);
     forecastOutflows.push({
-      date: event.date,
-      title: event.title,
+      date,
+      title,
       kind: event.kind,
-      referenceId: `already-paid:${event.transaction_id}`,
-      forecastMinor: Math.abs(event.amount_minor),
+      referenceId: `already-paid:${ids[0]}`,
+      forecastMinor: askedMinor,
       accountId: event.account_id,
       accountName: event.account_name,
-      linkedTransactionId: event.transaction_id,
+      linkedTransactionIds: ids,
       settled: false,
       entered: false,
     });
+  };
+
+  // One paid before the range has nothing here to match, and is no longer waited for.
+  for (const event of forecast.already_paid) {
+    if (event.paid_so_far || !isInRange(event.date)) continue;
+    if (!isLinked(event.transaction_id) || !free.has(event.transaction_id)) continue;
+    paidOutflow(event, event.title, event.date, Math.abs(event.amount_minor), [event.transaction_id]);
+  }
+
+  for (const event of [...forecast.already_paid, ...forecast.events]) {
+    if (!event.paid_so_far) continue;
+    const { title, due_on: dueOn, asked_minor: askedMinor, transactions } = event.paid_so_far;
+    const isOpen = forecast.events.includes(event);
+    if (!isOpen && !isInRange(dueOn)) continue;
+    const here = transactions.filter((transaction) => free.has(transaction.id));
+    if (here.length === 0) continue;
+    // What was paid before the range, or is another payment's, is not for these to pay.
+    const elsewhere = transactions
+      .filter((transaction) => !here.includes(transaction))
+      .reduce((total, transaction) => total + transaction.amount_minor, 0);
+    paidOutflow(
+      event,
+      isOpen ? `${title} · part paid` : title,
+      isInRange(dueOn) ? dueOn : event.date,
+      Math.max(0, askedMinor - elsewhere),
+      here.map((transaction) => transaction.id),
+    );
   }
 
   for (const occurrence of settledOccurrences) {
@@ -1800,7 +1872,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       forecastMinor: Number(amount),
       accountId: occurrence.recurringPayment.accountId,
       accountName: occurrence.recurringPayment.account?.name ?? null,
-      linkedTransactionId: occurrence.transactionId,
+      linkedTransactionIds: [occurrence.transactionId].filter(isLinked),
       settled: true,
       entered: false,
     });
@@ -1816,7 +1888,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       forecastMinor: Number(amount),
       accountId: commitment.accountId,
       accountName: commitment.account?.name ?? null,
-      linkedTransactionId: commitment.transactionId,
+      linkedTransactionIds: [commitment.transactionId].filter(isLinked),
       settled: true,
       entered: false,
     });
@@ -1829,24 +1901,22 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
 
   // An obligation that names its transaction is matched outright: no guessing by
   // date and amount, and the transaction can never be reported as unexpected.
-  const linkedPairs = new Map<string, (typeof actualRows)[number]>();
+  const linkedRows = new Map<string, typeof actualRows>();
   for (const expected of forecastOutflows) {
-    if (expected.linkedTransactionId === null) continue;
-    const linked = actuals.get(expected.linkedTransactionId);
-    if (!linked) continue;
-    linkedPairs.set(expected.referenceId, linked);
-    actuals.delete(linked.id);
+    const linked = expected.linkedTransactionIds.flatMap((id) => actuals.get(id) ?? []);
+    if (linked.length === 0) continue;
+    linkedRows.set(expected.referenceId, linked);
+    for (const row of linked) actuals.delete(row.id);
   }
 
   for (const event of forecastOutflows) {
     const forecastMinor = event.forecastMinor;
     const eventDate = startOfDay(fromDateKey(event.date));
-    const linked = linkedPairs.get(event.referenceId) ?? null;
+    let matches = linkedRows.get(event.referenceId) ?? [];
 
-    let match: (typeof actualRows)[number] | null = linked;
-    let bestScore = Number.POSITIVE_INFINITY;
-
-    if (match === null && !event.entered) {
+    if (matches.length === 0 && !event.entered) {
+      let match: (typeof actualRows)[number] | null = null;
+      let bestScore = Number.POSITIVE_INFINITY;
       // Something marked paid by hand did happen, so search a wider window for it
       // rather than leaving its transaction to be reported as unexpected.
       const dayWindow = event.settled ? 14 : 7;
@@ -1875,15 +1945,21 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
         }
       }
 
-      if (match) actuals.delete(match.id);
+      if (match) {
+        actuals.delete(match.id);
+        matches = [match];
+      }
     }
 
-    const actualMinor = match ? Math.abs(Number(match.amountMinor)) : null;
-    const varianceMinor = match && actualMinor !== null ? actualMinor - forecastMinor : null;
+    const isMatched = matches.length > 0;
+    const actualMinor = isMatched
+      ? matches.reduce((total, row) => total + Math.abs(Number(row.amountMinor)), 0)
+      : null;
+    const varianceMinor = actualMinor !== null ? actualMinor - forecastMinor : null;
     const outlier = varianceMinor !== null
       && Math.abs(varianceMinor) > Math.max(5000, Math.round(forecastMinor * 0.25));
-    const isPending = match === null && (event.kind === "detected" || eventDate >= today);
-    const status: ReconciliationItem["status"] = match
+    const isPending = !isMatched && (event.kind === "detected" || eventDate >= today);
+    const status: ReconciliationItem["status"] = isMatched
       ? "matched"
       : event.settled
         ? "settled"
@@ -1902,7 +1978,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       status,
       outlier,
       account_name: event.accountName,
-      actual_description: match?.description ?? null,
+      actual_description: matches.length > 1 ? `${matches.length} payments` : matches[0]?.description ?? null,
     });
   }
 

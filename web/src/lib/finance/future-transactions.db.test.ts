@@ -1018,6 +1018,101 @@ describe("a card payment for more than the card asks for", () => {
   });
 });
 
+describe("a card payment made in parts, in forecast accuracy", () => {
+  const due = "Credit card payment due";
+  const partPaid = "Credit card payment due · part paid";
+  /** The statement asks for R2 500 in `days`. */
+  async function payInParts(days: number, parts: Array<readonly [day: number, amount: number]>, from: number) {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(days, 900_000, "statement", 0, 250_000);
+    for (const [day, amount] of parts) await payCard(cheque.id, card.id, day, amount);
+    const { items, summary } = await buildReconciliation(inDays(from), inDays(10));
+    return {
+      items: items.map((item) => [item.label, item.status, item.forecast_minor, item.actual_minor, item.actual_description]),
+      summary,
+    };
+  }
+
+  it("is one payment for all of them once it is paid", async () => {
+    const { items, summary } = await payInParts(1, [[-5, 100_000], [-3, 90_000], [0, 60_000]], -8);
+
+    expect(items).toEqual([[due, "matched", 250_000, 250_000, "3 payments"]]);
+    expect(summary).toMatchObject({
+      matched_events: 1, unexpected_events: 0, outliers: 0, forecast_outflow_minor: 250_000, actual_outflow_minor: 250_000,
+    });
+  });
+
+  it("is one payment too when the largest part is nearly all of it", async () => {
+    const { items } = await payInParts(1, [[-3, 50_000], [0, 200_000]], -8);
+
+    expect(items).toEqual([[due, "matched", 250_000, 250_000, "2 payments"]]);
+  });
+
+  it("shows what is paid as matched and waits for the rest", async () => {
+    const { items, summary } = await payInParts(1, [[-5, 100_000], [-3, 90_000]], -8);
+
+    expect(items).toEqual([
+      [due, "pending", 60_000, null, null],
+      [partPaid, "matched", 190_000, 190_000, "2 payments"],
+    ]);
+    expect(summary).toMatchObject({
+      unexpected_events: 0, forecast_outflow_minor: 250_000, actual_outflow_minor: 190_000, variance_minor: -60_000,
+    });
+  });
+
+  it("counts the rest as missed when it is over a week late", async () => {
+    const { items } = await payInParts(-10, [[-12, 100_000]], -15);
+
+    expect(items).toEqual([
+      [due, "missed", 150_000, null, null],
+      [partPaid, "matched", 100_000, 100_000, "Banking app"],
+    ]);
+  });
+
+  it.each([
+    ["the largest", 160_000, 90_000],
+    ["the smallest", 90_000, 160_000],
+  ])("leaves out %s when it was paid before the range", async (_which, before, inRange) => {
+    const { items } = await payInParts(1, [[-5, before], [0, inRange]], 0);
+
+    expect(items).toEqual([[due, "matched", inRange, inRange, "Banking app"]]);
+  });
+
+  it.each([150_000, 200_000])("counts R%d entered for a later date once", async (later) => {
+    const { items, summary } = await payInParts(3, [[-1, 250_000 - later], [2, later]], -8);
+
+    expect(items.map(([, status, forecast, actual]) => [status, forecast, actual])).toEqual([
+      ["pending", later, null],
+      ["matched", 250_000 - later, 250_000 - later],
+    ]);
+    expect(summary).toMatchObject({ forecast_outflow_minor: 250_000 });
+  });
+
+  it("adds up everything paid when that is more than the card asked for", async () => {
+    const { items } = await payInParts(1, [[-3, 30_000], [0, 400_000]], -8);
+
+    expect(items).toEqual([[due, "matched", 250_000, 430_000, "2 payments"]]);
+  });
+
+  it.each([
+    ["part", 100_000, [[due, "matched", 150_000, 150_000]]],
+    ["all", 250_000, []],
+  ])("leaves a planned transfer to the card that pays %s of it as a payment of its own", async (_which, topUp, rest) => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(1, 900_000, "statement", 0, 250_000);
+    await createBill(cheque.id, -2, topUp, "Card top up", { transferToAccountId: card.id });
+    await payCard(cheque.id, card.id, -2, topUp);
+    if (topUp < 250_000) await payCard(cheque.id, card.id, -1, 250_000 - topUp);
+
+    const { items } = await buildReconciliation(inDays(-8), inDays(10));
+
+    expect(items.map((item) => [item.label, item.status, item.forecast_minor, item.actual_minor])).toEqual([
+      ["Card top up", "matched", topUp, topUp],
+      ...rest,
+    ]);
+  });
+});
+
 /** Due on 14 February, and on 14 January before that, so money counts from 22 January. */
 describe("a card payment made weeks before its due date", () => {
   it.each([
