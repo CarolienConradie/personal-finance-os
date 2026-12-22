@@ -314,7 +314,7 @@ export function CashFlowPage() {
                             <Trash2 className="size-3" />
                             Remove
                           </button>
-                        ) : event.due_on ? (
+                        ) : event.due_on && event.kind !== 'credit_card' ? (
                           <button
                             type="button"
                             disabled={setPaid.isPending}

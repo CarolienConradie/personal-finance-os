@@ -27,7 +27,7 @@ import {
   isCardPayment,
   landedPayments,
   largerCardPaymentScore,
-  paidEarly,
+  paidTowardsCard,
   samePaymentDays,
   samePaymentScore,
   type Movement,
@@ -67,9 +67,9 @@ interface InternalEvent {
   /** The transaction entered for a later date that this is, or the one that already paid it. */
   transactionId?: number;
   excludeFromBudget?: boolean;
-  /** For a bill: how many days late it is still waited for. */
+  /** For a bill or card payment: how many days late it is still waited for. */
   graceDays?: number;
-  /** The day an overdue bill was due. Its `date` is today, when it is taken off instead. */
+  /** The day an overdue payment was due. Its `date` is today, when it is taken off instead. */
   dueOn?: string;
   /** True when it is listed today and has not been paid, so it still has to come off. */
   outstanding?: boolean;
@@ -900,20 +900,18 @@ function billGraceDays(daysApart: number): number {
 }
 
 /**
- * Keeps every bill that is due and not `paid` in the forecast.
+ * Keeps a bill or card payment that is due and has not been paid in the forecast.
  *
  * It used to stop coming off on its due date, paid or not. Now it is taken off today
  * until it is paid, or is so late that it counts as missed, so bills that are never
  * ticked off do not pile up. One entered for a later date comes off on that day instead.
  */
-function carryUnpaidBills(events: InternalEvent[], paid: Set<InternalEvent>, today: Date): InternalEvent[] {
-  return events.map((event) => {
-    if (event.graceDays === undefined || event.transactionId !== undefined || paid.has(event)) return event;
-    const daysLate = daysUntil(fromDateKey(event.date), today);
-    if (daysLate < 0 || daysLate > event.graceDays) return event;
-    if (daysLate === 0) return { ...event, outstanding: true };
-    return { ...event, date: dateKey(today), dueOn: event.date, outstanding: true };
-  });
+function carryUnpaid(event: InternalEvent, today: Date): InternalEvent {
+  if (event.graceDays === undefined || event.transactionId !== undefined) return event;
+  const daysLate = daysUntil(fromDateKey(event.date), today);
+  if (daysLate < 0 || daysLate > event.graceDays) return event;
+  if (daysLate === 0) return { ...event, outstanding: true };
+  return { ...event, date: dateKey(today), dueOn: event.date, outstanding: true };
 }
 
 /** A transaction entered for a later date that no planned payment accounts for. */
@@ -953,28 +951,49 @@ function beforeCardPayment(balances: Map<number, bigint>, payment: Movement): Ma
 }
 
 /**
+ * Balances without what was bought on the card on `dueOn` or later, which is for the
+ * payment after. Left in, it would make a late payment look like it fell short.
+ */
+function withoutLaterPurchases(
+  balances: Map<number, bigint>,
+  cardId: number,
+  dueOn: string,
+  landed: Movement[],
+): Map<number, bigint> {
+  const later = landed
+    .filter((movement) => movement.account.id === cardId && movement.date >= dueOn)
+    .reduce((total, movement) => total + movement.amountMinor, 0n);
+  return new Map(balances).set(cardId, (balances.get(cardId) ?? 0n) - later);
+}
+
+/**
  * The card payment to forecast, given what has been entered for later dates and what has
- * `landed`, or the same payment as `alreadyPaid` when it went out before it was due.
+ * landed, or the same payment as `alreadyPaid` when one transaction has paid it.
  *
  * `plan` works the payment out from the entered transactions and balances it is handed.
  * Money paid towards the card changes what is left to pay, so each transaction is
  * compared with the payment there would be without it. One that is that payment, or
- * failing that one that pays more than it asks for, is taken out of its set. Failing
- * both, everything entered counts towards the amount.
+ * failing that one that pays more than it asks for, is taken out of its set.
+ *
+ * Failing both, all the money paid to the card around the due date is added up and taken
+ * off what it asked for. What is left, if anything, is still to be paid.
  */
 function planCardPayment(
+  due: { cardId: number; dueOn: string; today: string },
   plan: (entered: Movement[], balances: Map<number, bigint>) => InternalEvent | null,
-  balances: Map<number, bigint>,
+  balancesToday: Map<number, bigint>,
   entered: Set<Movement>,
   landed: Set<Movement>,
+  allLanded: Movement[],
 ): { event: InternalEvent | null; alreadyPaid: InternalEvent | null } {
+  const balances = withoutLaterPurchases(balancesToday, due.cardId, due.dueOn, allLanded);
   const candidates = [...entered, ...landed].flatMap((movement) => {
     const planned = entered.has(movement)
       ? plan([...entered].filter((other) => other !== movement), balances)
       : plan([...entered], beforeCardPayment(balances, movement));
     return planned ? { planned, movement } : [];
   });
-  const bestBy = (scoreOf: typeof samePaymentScore) =>
+  const bestBy = (scoreOf: (planned: InternalEvent, movement: Movement) => number | null) =>
     candidates
       .flatMap(({ planned, movement }) => {
         const score = scoreOf(planned, movement);
@@ -982,18 +1001,27 @@ function planCardPayment(
       })
       .sort((a, b) => a.score - b.score)
       .at(0);
-  const best = bestBy(samePaymentScore) ?? bestBy(largerCardPaymentScore);
+  const best = bestBy(samePaymentScore)
+    ?? bestBy((planned, movement) => largerCardPaymentScore(planned, movement, due.today));
 
   if (best && entered.delete(best.movement)) {
     return { event: asEntered(best.planned, best.movement), alreadyPaid: null };
   }
   if (best) {
     landed.delete(best.movement);
-    if (paidEarly(best.planned, best.movement)) {
-      return { event: null, alreadyPaid: { ...best.planned, transactionId: best.movement.transactionId } };
-    }
+    return { event: null, alreadyPaid: { ...best.planned, transactionId: best.movement.transactionId } };
   }
-  return { event: plan([...entered], balances), alreadyPaid: null };
+
+  const isPart = (movement: Movement) => paidTowardsCard(due, movement);
+  const landedParts = allLanded.filter(isPart);
+  const parts = [...landedParts, ...[...entered].filter(isPart)];
+  const asked = plan(
+    [...entered].filter((movement) => !isPart(movement)),
+    landedParts.reduce(beforeCardPayment, balances),
+  );
+  // Both are money going out, so below zero.
+  const left = parts.reduce((total, movement) => total - movement.amountMinor, asked?.amountMinor ?? 0n);
+  return { event: asked && left < 0n ? { ...asked, amountMinor: left } : null, alreadyPaid: null };
 }
 
 /**
@@ -1003,11 +1031,11 @@ function planCardPayment(
  * Planned payments are read for a week either side of the range as well. One entered on
  * another day moves there, which can take it into the range or out of it.
  *
- * A bill or card payment that went out before it was due is out of today's balances
- * already, so it is returned under `alreadyPaid` and not as an event.
+ * A bill that went out before it was due is out of today's balances already, so it is
+ * returned under `alreadyPaid` and not as an event. So is a card payment that went out.
  *
- * A bill that is overdue is listed today when the range includes today, and otherwise on
- * the day it was due.
+ * A bill or card payment that is overdue is listed today when the range includes today,
+ * and otherwise on the day it was due.
  */
 async function buildEvents(
   today: Date,
@@ -1175,7 +1203,8 @@ async function buildEvents(
   const landed = new Set(landedEntries);
   const claims = claimPayments(planned, earlier, unclaimed, landed);
   const alreadyPaid: InternalEvent[] = claims.alreadyPaid;
-  const events = to < today ? claims.events : carryUnpaidBills(claims.events, claims.paid, today);
+  const stillToPay = (event: InternalEvent) => (to < today ? event : carryUnpaid(event, today));
+  const events = claims.events.map((event) => (claims.paid.has(event) ? event : stillToPay(event)));
 
   const defaultPaymentAccount = accounts.find(
     (account) => account.type === "cheque" && account.isActive,
@@ -1198,7 +1227,8 @@ async function buildEvents(
     const cardName = detail.account.name;
 
     if (dueDate >= readFrom && dueDate <= readTo) {
-      const payment = planCardPayment((counted, held) => {
+      const due = { cardId: detail.accountId, dueOn: dateKey(dueDate), today: dateKey(today) };
+      const payment = planCardPayment(due, (counted, held) => {
         const amount = creditCardPaymentAmount(
           detail,
           strategy,
@@ -1226,9 +1256,10 @@ async function buildEvents(
           status: strategy === "full_balance" ? "planned" : "due",
           confirmed: strategy === "full_balance",
           paymentStrategy: strategy,
+          graceDays: samePaymentDays,
         };
-      }, balances, unclaimed, landed);
-      if (payment.event) events.push(payment.event);
+      }, balances, unclaimed, landed, landedEntries);
+      if (payment.event) events.push(stillToPay(payment.event));
       if (payment.alreadyPaid) alreadyPaid.push(payment.alreadyPaid);
     }
 
@@ -1248,7 +1279,8 @@ async function buildEvents(
       if (nextDueDate > dueDate && nextDueDate >= readFrom) {
         const dueOn = dateKey(nextDueDate);
         const lastDueOn = dateKey(lastDueDate);
-        const payment = planCardPayment((counted, held) => {
+        const due = { cardId: detail.accountId, dueOn, today: dateKey(today) };
+        const payment = planCardPayment(due, (counted, held) => {
           const outstandingWith = (movements: Movement[]) =>
             projectedCardOutstanding(detail.accountId, dueOn, held, events, dateKey(today), movements);
           const usual = BigInt(Math.abs(typical));
@@ -1279,9 +1311,10 @@ async function buildEvents(
             status: "estimated",
             confirmed: false,
             paymentStrategy: "median",
+            graceDays: samePaymentDays,
           };
-        }, balances, unclaimed, landed);
-        if (payment.event) events.push(payment.event);
+        }, balances, unclaimed, landed, landedEntries);
+        if (payment.event) events.push(stillToPay(payment.event));
         if (payment.alreadyPaid) alreadyPaid.push(payment.alreadyPaid);
       }
 
@@ -1456,8 +1489,8 @@ export async function buildForecast(
   const { events, alreadyPaid } = await buildEvents(asOfDay, from, to, balances, accounts);
 
   // Only days after today are replayed onto balances: what has already happened is in
-  // the balance the account reports. A bill or guess listed today that nothing has been
-  // seen to pay has not happened, so it still has to come off.
+  // the balance the account reports. A payment listed today that nothing has been seen to
+  // pay has not happened, so it still has to come off.
   const eventsByDate = new Map<string, InternalEvent[]>();
   for (const event of events) {
     if (event.date <= asOfKey && !event.outstanding) continue;
@@ -1665,7 +1698,7 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
   const forecastOutflows: ExpectedOutflow[] = forecast.events
     .filter((event) => event.amount_minor < 0)
     .map((event) => ({
-      // An overdue bill was missed on the day it was due, when the range goes back that far.
+      // An overdue payment was missed on the day it was due, when the range goes back that far.
       date: event.due_on !== undefined && event.due_on >= dateKey(from) ? event.due_on : event.date,
       title: event.title,
       kind: event.kind,

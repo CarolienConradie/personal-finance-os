@@ -43,11 +43,11 @@ A payment guessed from past ones that repeat, listed for every time it is expect
 _Avoid_: Detected payment, recurring payment
 
 **Overdue**:
-A bill, transfer or one-off commitment whose due date has passed with no payment seen and which has not been marked paid. It is listed today and comes off the projected balance until it is paid or marked paid, for up to seven days: three when it repeats weekly, five when it repeats every two weeks. After that it counts as missed and leaves the forecast.
+A bill, transfer, one-off commitment or card payment whose due date has passed with no payment seen and which has not been marked paid. It is listed today and comes off the projected balance until it is paid or marked paid, for up to seven days: three when it repeats weekly, five when it repeats every two weeks. After that it counts as missed and leaves the forecast. A card payment cannot be marked paid. It clears once the money paid to that card adds up to what the card asked for on its due date, and until then only the rest is listed.
 _Avoid_: Late, outstanding
 
 **Same payment**:
-A transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. A payment from another account counts too, on firmer ground: a bill needs a word of its name in common, and a transfer or card payment has to reach the account planned. One from the payment's own account comes first, and money moved between your own accounts never pays a bill. A card payment can also be for more than the card asked for, when the money is known to go to that card by the due date. A future transaction shows once, with the date and amount entered, and one transaction stands for one payment.
+A transaction and a planned payment that are one and the same: same account, within seven days, amount within a fifth, and either a word of the name or the exact amount in common. Pay needs no name in common. A payment from another account counts too, on firmer ground: a bill needs a word of its name in common, and a transfer or card payment has to reach the account planned. One from the payment's own account comes first, and money moved between your own accounts never pays a bill. A card payment can also be for more than the card asked for, when the money is known to go to that card by the due date, or once that has come. Several smaller ones within seven days of it are added up. A future transaction shows once, with the date and amount entered, and one transaction stands for one payment.
 _Avoid_: Duplicate, match
 
 **Paid early**:

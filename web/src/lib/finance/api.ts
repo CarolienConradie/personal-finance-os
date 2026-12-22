@@ -207,7 +207,7 @@ export interface UpcomingPayment {
   category_color: string | null
   status: string
   confirmed: boolean
-  /** The day an overdue bill was due. Its `date` is today. */
+  /** The day an overdue payment was due. Its `date` is today. */
   due_on: string | null
 }
 
@@ -302,7 +302,7 @@ export interface ForecastEvent {
   transaction_id?: number
   /** True when that transaction is left out of the budget. */
   exclude_from_budget?: boolean
-  /** The day an overdue bill was due. Its `date` is today, when the forecast takes it off. */
+  /** The day an overdue payment was due. Its `date` is today, when the forecast takes it off. */
   due_on?: string
 }
 
@@ -324,8 +324,8 @@ export interface ForecastData {
   daily: ForecastDay[]
   events: ForecastEvent[]
   /**
-   * Bills and card payments left out of `events` because they were paid before they were
-   * due. `transaction_id` is the payment. Some are due up to a week outside the range.
+   * Left out of `events` because they are paid: bills paid before they were due, and card
+   * payments. `transaction_id` is the payment. Some are due up to a week outside the range.
    */
   already_paid: ForecastEvent[]
 }

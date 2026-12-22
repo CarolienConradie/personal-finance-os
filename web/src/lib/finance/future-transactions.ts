@@ -148,13 +148,13 @@ function joinTransfers(movements: Movement[], transferDays: number): Movement[] 
   return [...joined, ...arrivals];
 }
 
-/** Words too common to say anything about what a payment is for. */
-const commonWords = new Set(["and", "for", "the"]);
+/** Words too common to say what a payment is for. Banks put "card" on every purchase. */
+const commonWords = new Set(["and", "card", "for", "the"]);
 
 function sharesName(planned: PlannedPayment, description: string): boolean {
   const text = normaliseDetectedDescription(description);
   const names = [planned.title, planned.toAccountName ?? ""];
-  if (names.flatMap(merchantWords).some((word) => text.includes(word))) return true;
+  if (names.flatMap(merchantWords).some((word) => !commonWords.has(word) && text.includes(word))) return true;
 
   // A short word such as "gym" has to be there whole, or "car" would be found in "card".
   const words = new Set(text.split(" "));
@@ -213,15 +213,31 @@ export function samePaymentScore(planned: PlannedPayment, movement: Movement): n
  *
  * Paying R2 000 when the card asked for R400 leaves nothing more to pay on the due date,
  * so the amount may be any size above it. In return the money has to be known to go to
- * that card, by the due date. Money seen only as it arrives may be a refund.
+ * that card, by the due date or once that has come. Money seen only as it arrives may be
+ * a refund.
  */
-export function largerCardPaymentScore(planned: PlannedPayment, movement: Movement): number | null {
+export function largerCardPaymentScore(planned: PlannedPayment, movement: Movement, today: string): number | null {
   const paid = magnitude(movement.amountMinor);
-  if (paid <= magnitude(planned.amountMinor) || movement.date > planned.date) return null;
+  if (paid <= magnitude(planned.amountMinor)) return null;
+  if (movement.date > planned.date && planned.date > today) return null;
 
   if (!movement.toAccount || movement.toAccount.id !== planned.toAccountId) return null;
 
   return samePaymentScore({ ...planned, amountMinor: -paid }, movement);
+}
+
+/**
+ * Whether money left an account for this card within a week of `dueOn`, so that it counts
+ * towards the payment due then. Money for after that day only counts once it has come.
+ */
+export function paidTowardsCard(
+  { cardId, dueOn, today }: { cardId: number; dueOn: string; today: string },
+  movement: Movement,
+): boolean {
+  return movement.toAccount?.id === cardId
+    && movement.amountMinor < 0n
+    && daysApart(dueOn, movement.date) <= samePaymentDays
+    && (movement.date <= dueOn || dueOn <= today);
 }
 
 /**
@@ -244,7 +260,7 @@ export function asEntered<T extends PlannedPayment>(planned: T, movement: Moveme
 }
 
 /** Whether a transaction paid a planned payment before it was due. */
-export function paidEarly(planned: PlannedPayment, movement: Movement): boolean {
+function paidEarly(planned: PlannedPayment, movement: Movement): boolean {
   return movement.date < planned.date;
 }
 
