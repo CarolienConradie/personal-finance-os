@@ -226,18 +226,23 @@ export function largerCardPaymentScore(planned: PlannedPayment, movement: Moveme
   return samePaymentScore({ ...planned, amountMinor: -paid }, movement);
 }
 
+/** A payment a card asks for on one due date. */
+export interface CardDue {
+  cardId: number;
+  dueOn: string;
+  /** The first day money paid to the card is for this payment and not the one before. */
+  countsFrom: string;
+  today: string;
+}
+
 /**
- * Whether money left an account for this card within a week of `dueOn`, so that it counts
- * towards the payment due then. Money for after that day only counts once it has come.
+ * Whether money left an account for this card in time to count towards the payment `due`:
+ * by the due date, or up to a week late once that has come.
  */
-export function paidTowardsCard(
-  { cardId, dueOn, today }: { cardId: number; dueOn: string; today: string },
-  movement: Movement,
-): boolean {
-  return movement.toAccount?.id === cardId
-    && movement.amountMinor < 0n
-    && daysApart(dueOn, movement.date) <= samePaymentDays
-    && (movement.date <= dueOn || dueOn <= today);
+export function paidTowardsCard(due: CardDue, movement: Movement): boolean {
+  if (movement.toAccount?.id !== due.cardId || movement.amountMinor >= 0n) return false;
+  if (movement.date <= due.dueOn) return movement.date >= due.countsFrom;
+  return due.dueOn <= due.today && daysApart(due.dueOn, movement.date) <= samePaymentDays;
 }
 
 /**

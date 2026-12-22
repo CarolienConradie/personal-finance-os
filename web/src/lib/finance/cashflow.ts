@@ -30,6 +30,7 @@ import {
   paidTowardsCard,
   samePaymentDays,
   samePaymentScore,
+  type CardDue,
   type Movement,
 } from "@/lib/finance/future-transactions";
 import { isDebtAccount, owedMinor } from "@/lib/finance/net-worth";
@@ -975,11 +976,12 @@ function withoutLaterPurchases(
  * compared with the payment there would be without it. One that is that payment, or
  * failing that one that pays more than it asks for, is taken out of its set.
  *
- * Failing both, all the money paid to the card around the due date is added up and taken
- * off what it asked for. What is left, if anything, is still to be paid.
+ * Failing both, all the money paid to the card for this due date is added up and taken
+ * off what it asked for. What is left, if anything, is still to be paid. The usual amount
+ * is only a guess, so within a fifth of it is near enough.
  */
 function planCardPayment(
-  due: { cardId: number; dueOn: string; today: string },
+  due: CardDue,
   plan: (entered: Movement[], balances: Map<number, bigint>) => InternalEvent | null,
   balancesToday: Map<number, bigint>,
   entered: Set<Movement>,
@@ -1019,9 +1021,28 @@ function planCardPayment(
     [...entered].filter((movement) => !isPart(movement)),
     landedParts.reduce(beforeCardPayment, balances),
   );
+  if (!asked) return { event: null, alreadyPaid: null };
+
   // Both are money going out, so below zero.
-  const left = parts.reduce((total, movement) => total - movement.amountMinor, asked?.amountMinor ?? 0n);
-  return { event: asked && left < 0n ? { ...asked, amountMinor: left } : null, alreadyPaid: null };
+  const left = parts.reduce((total, movement) => total - movement.amountMinor, asked.amountMinor);
+  const nearEnough = asked.paymentStrategy === "median" ? asked.amountMinor / 5n : 0n;
+  if (left < nearEnough) return { event: { ...asked, amountMinor: left }, alreadyPaid: null };
+
+  const [largest] = landedParts.sort((a, b) => Number(a.amountMinor - b.amountMinor));
+  return { event: null, alreadyPaid: largest ? { ...asked, transactionId: largest.transactionId } : null };
+}
+
+/**
+ * The first day money paid to a card is for the payment on `dueDate`.
+ *
+ * That is a week after the due date before it, since money in that week can still be a
+ * late one. A card paid in full asks for what it owes, and early money is off that
+ * already, so only the week before counts. Any longer would hide what was bought since.
+ */
+function cardPaymentsCountFrom(strategy: PaymentStrategy, lastDueDate: Date, dueDate: Date): string {
+  return dateKey(
+    strategy === "full_balance" ? addDays(dueDate, -samePaymentDays) : addDays(lastDueDate, samePaymentDays + 1),
+  );
 }
 
 /**
@@ -1093,7 +1114,8 @@ async function buildEvents(
     }),
     detectRecurring(today, readTo),
     futureMovements(accounts, today, readTo),
-    landedPayments(accounts, addDays(earlierFrom, -samePaymentDays), today),
+    // Money paid to a card counts for up to a month, from the due date before.
+    landedPayments(accounts, addMonthsNoOverflow(readFrom, -1), today),
   ]);
 
   const slotKey = (paymentId: number, date: Date) => `${paymentId}:${dateKey(date)}`;
@@ -1227,7 +1249,13 @@ async function buildEvents(
     const cardName = detail.account.name;
 
     if (dueDate >= readFrom && dueDate <= readTo) {
-      const due = { cardId: detail.accountId, dueOn: dateKey(dueDate), today: dateKey(today) };
+      const dueBefore = withDayOfMonth(addMonthsNoOverflow(dueDate, -1), detail.paymentDueDay);
+      const due = {
+        cardId: detail.accountId,
+        dueOn: dateKey(dueDate),
+        countsFrom: cardPaymentsCountFrom(strategy, dueBefore, dueDate),
+        today: dateKey(today),
+      };
       const payment = planCardPayment(due, (counted, held) => {
         const amount = creditCardPaymentAmount(
           detail,
@@ -1279,7 +1307,12 @@ async function buildEvents(
       if (nextDueDate > dueDate && nextDueDate >= readFrom) {
         const dueOn = dateKey(nextDueDate);
         const lastDueOn = dateKey(lastDueDate);
-        const due = { cardId: detail.accountId, dueOn, today: dateKey(today) };
+        const due = {
+          cardId: detail.accountId,
+          dueOn,
+          countsFrom: cardPaymentsCountFrom(strategy, lastDueDate, nextDueDate),
+          today: dateKey(today),
+        };
         const payment = planCardPayment(due, (counted, held) => {
           const outstandingWith = (movements: Movement[]) =>
             projectedCardOutstanding(detail.accountId, dueOn, held, events, dateKey(today), movements);
