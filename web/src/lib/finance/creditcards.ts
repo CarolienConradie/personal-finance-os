@@ -3,7 +3,7 @@ import type { CreditCardData } from "@/lib/finance/api";
 import { mapAccount } from "@/lib/finance/accounts";
 import { accountBalances } from "@/lib/finance/balances";
 import { inCreditMinor, owedMinor } from "@/lib/finance/net-worth";
-import { toDateStringOrNull, toMoney } from "@/lib/finance/shared";
+import { toMoney } from "@/lib/finance/shared";
 import { mapTransaction } from "@/lib/finance/transactions";
 
 export async function getCreditCards(): Promise<CreditCardData[]> {
@@ -31,15 +31,16 @@ export async function getCreditCards(): Promise<CreditCardData[]> {
       take: 10,
     });
 
+    const account = mapAccount(card, balance);
     data.push({
-      account: mapAccount(card, balance),
+      account,
       outstanding_minor: toMoney(outstanding),
       available_credit_minor: toMoney(available),
       utilisation_percent: limit > 0n
         ? Math.round((Number(outstanding) / Number(limit)) * 1000) / 10
         : null,
       credit_balance_minor: toMoney(inCreditMinor(balance)),
-      next_payment_due_date: toDateStringOrNull(detail?.nextPaymentDueDate),
+      next_payment_due_date: account.credit_card_detail?.next_payment_due_date ?? null,
       recent_transactions: transactions.map((transaction) => mapTransaction(transaction)),
     });
   }

@@ -37,16 +37,28 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
     (value) => value.trim() !== '' && parseRandInput(value) === null,
   )
 
+  // A date that has passed is shown moved on to the next month. Saving it with last month's
+  // amounts would pass them off as a new statement, so dates are only sent with a change to it.
+  const isNewStatement = detail == null
+    || parseRandInput(statementBalance) !== detail.statement_balance_minor
+    || parseRandInput(minimumPayment) !== detail.minimum_payment_minor
+    || statementDay !== dayInput(detail.statement_day)
+    || paymentDueDay !== dayInput(detail.payment_due_day)
+    || nextStatementDate !== (detail.next_statement_date ?? '')
+    || nextPaymentDueDate !== (detail.next_payment_due_date ?? '')
+
   const save = useMutation({
     mutationFn: () =>
       api.updateAccount(account.id, {
         credit_limit_minor: parseRandInput(creditLimit) ?? detail?.credit_limit_minor ?? null,
         statement_balance_minor: parseRandInput(statementBalance) ?? null,
         minimum_payment_minor: parseRandInput(minimumPayment) ?? null,
-        statement_day: statementDay ? Number(statementDay) : null,
-        payment_due_day: paymentDueDay ? Number(paymentDueDay) : null,
-        next_statement_date: nextStatementDate || null,
-        next_payment_due_date: nextPaymentDueDate || null,
+        ...(isNewStatement ? {
+          statement_day: statementDay ? Number(statementDay) : null,
+          payment_due_day: paymentDueDay ? Number(paymentDueDay) : null,
+          next_statement_date: nextStatementDate || null,
+          next_payment_due_date: nextPaymentDueDate || null,
+        } : {}),
         payment_strategy: paymentStrategy,
         payment_account_id: paymentAccountId ? Number(paymentAccountId) : null,
       }),
@@ -68,8 +80,8 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
     setCreditLimit(detail ? randInputValue(detail.credit_limit_minor) : '')
     setStatementBalance(detail ? randInputValue(detail.statement_balance_minor) : '')
     setMinimumPayment(detail ? randInputValue(detail.minimum_payment_minor) : '')
-    setStatementDay(detail?.statement_day ? String(detail.statement_day) : '')
-    setPaymentDueDay(detail?.payment_due_day ? String(detail.payment_due_day) : '')
+    setStatementDay(dayInput(detail?.statement_day))
+    setPaymentDueDay(dayInput(detail?.payment_due_day))
     setNextStatementDate(detail?.next_statement_date ?? '')
     setNextPaymentDueDate(detail?.next_payment_due_date ?? '')
     setPaymentStrategy(detail?.payment_strategy ?? 'minimum')
@@ -181,6 +193,10 @@ export function CreditCardStatementDialog({ account }: CreditCardStatementDialog
       </Dialog>
     </>
   )
+}
+
+function dayInput(day: number | undefined): string {
+  return day ? String(day) : ''
 }
 
 // Echoes back how an amount will be saved, so "50 000,00" and "50,000.00" both

@@ -6,6 +6,8 @@ import {
   daysUntil,
   endOfMonth,
   fromDateKey,
+  monthlyDateFrom,
+  nextMonthOnDay,
   nextPaydayDetails,
   previousBusinessDay,
   startOfDay,
@@ -435,18 +437,6 @@ function medianMinor(values: number[]): number {
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return sorted[middle];
   return Math.round((sorted[middle - 1] + sorted[middle]) / 2);
-}
-
-function nextCreditCardDueDate(
-  detail: { paymentDueDay: number | null },
-  date: Date,
-): Date {
-  const day = detail.paymentDueDay ?? date.getUTCDate();
-  const next = addMonthsNoOverflow(date, 1);
-  const lastDay = endOfMonth(next).getUTCDate();
-  const result = new Date(next);
-  result.setUTCDate(Math.min(day, lastDay));
-  return startOfDay(result);
 }
 
 async function typicalCreditCardPayment(
@@ -1305,8 +1295,10 @@ async function buildEvents(
       if (payment.alreadyPaid) alreadyPaid.push(payment.alreadyPaid);
     }
 
+    const dueDay = detail.paymentDueDay ?? dueDate.getUTCDate();
+    // The payment due next, which is a later one once the saved date has passed.
+    const upcoming = monthlyDateFrom(dueDate, dueDay, today);
     const typical = await typicalCreditCardPayment(detail, today);
-    if (typical <= 0) continue;
 
     let nextDueDate = dueDate;
     let lastDueDate = dueDate;
@@ -1316,12 +1308,17 @@ async function buildEvents(
     let guard = 0;
     while (nextDueDate < readFrom && guard < 24) {
       lastDueDate = nextDueDate;
-      nextDueDate = nextCreditCardDueDate(detail, nextDueDate);
+      nextDueDate = nextMonthOnDay(nextDueDate, dueDay);
       guard += 1;
     }
 
     while (nextDueDate <= readTo && guard < 48) {
-      if (nextDueDate > dueDate && nextDueDate >= readFrom) {
+      // A card that pays in full does so on the payment due next, and on one missed this week,
+      // whether or not the new statement is in. What came before is over, so it stays a guess.
+      const paysInFull = strategy === "full_balance"
+        && nextDueDate <= upcoming
+        && daysUntil(nextDueDate, today) <= samePaymentDays;
+      if (nextDueDate > dueDate && nextDueDate >= readFrom && (typical > 0 || paysInFull)) {
         const dueOn = dateKey(nextDueDate);
         const lastDueOn = dateKey(lastDueDate);
         const usual = BigInt(Math.abs(typical));
@@ -1352,14 +1349,17 @@ async function buildEvents(
           const estimate = strategy === "full_balance"
             ? upToUsual(outstandingBefore) + outstanding - outstandingBefore
             : upToUsual(outstanding);
-          if (estimate <= 0n) return null;
+          // With more to come, the usual amount stands until the card owes that much.
+          const isPayoff = paysInFull && outstanding >= estimate;
+          const amount = isPayoff ? outstanding : estimate;
+          if (amount <= 0n) return null;
 
           return {
             date: dueOn,
-            title: "Credit card repayment (recent median)",
+            title: isPayoff ? "Credit card payoff" : "Credit card repayment (recent median)",
             kind: "credit_card",
             referenceId: `credit-card-estimate:${detail.id}:${dueOn}`,
-            amountMinor: -estimate,
+            amountMinor: -amount,
             accountId: paymentAccount.id,
             accountName: paymentAccount.name,
             toAccountId: detail.accountId,
@@ -1367,9 +1367,9 @@ async function buildEvents(
             category: "Credit card",
             categoryColor: "#a65a4a",
             categorySlug: "financial.credit_card_payment",
-            status: "estimated",
-            confirmed: false,
-            paymentStrategy: "median",
+            status: isPayoff ? "planned" : "estimated",
+            confirmed: isPayoff,
+            paymentStrategy: isPayoff ? strategy : "median",
             graceDays: samePaymentDays,
           };
         }, balances, unclaimed, landed, landedEntries);
@@ -1379,7 +1379,7 @@ async function buildEvents(
       }
 
       lastDueDate = nextDueDate;
-      nextDueDate = nextCreditCardDueDate(detail, nextDueDate);
+      nextDueDate = nextMonthOnDay(nextDueDate, dueDay);
       guard += 1;
     }
   }

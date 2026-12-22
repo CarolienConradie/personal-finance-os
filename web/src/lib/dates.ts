@@ -45,6 +45,21 @@ export function addMonthsNoOverflow(date: Date, months: number): Date {
   return target;
 }
 
+/** A month after `date`, on `dayOfMonth` or the last day of a month that is shorter. */
+export function nextMonthOnDay(date: Date, dayOfMonth: number): Date {
+  const next = addMonthsNoOverflow(date, 1);
+  next.setUTCDate(Math.min(dayOfMonth, endOfMonth(next).getUTCDate()));
+  return startOfDay(next);
+}
+
+/** A date that comes round every month: `date` until that day is over, then the next one. */
+export function monthlyDateFrom(date: Date, dayOfMonth: number, today: Date): Date {
+  const from = startOfDay(today);
+  let next = startOfDay(date);
+  while (next < from) next = nextMonthOnDay(next, dayOfMonth);
+  return next;
+}
+
 function easterSunday(year: number): Date {
   const a = year % 19;
   const b = Math.floor(year / 100);

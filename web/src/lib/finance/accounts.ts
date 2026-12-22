@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import type { Account, CreditCardDetail, SavingsDetail } from "@/lib/finance/api";
+import { monthlyDateFrom } from "@/lib/dates";
 import { accountBalances } from "@/lib/finance/balances";
 import { owedMinor } from "@/lib/finance/net-worth";
 import {
@@ -68,6 +69,11 @@ export function mapSavingsDetail(detail: SavingsDetailRecord | undefined): Savin
   };
 }
 
+/** A card's statement or due date, moved on to the next one once the saved one has passed. */
+function nextCardDate(saved: Date | null, dayOfMonth: number | null): string | null {
+  return saved && toDateStringOrNull(monthlyDateFrom(saved, dayOfMonth ?? saved.getUTCDate(), new Date()));
+}
+
 export function mapCreditCardDetail(
   detail: CreditCardDetailRecord | undefined,
   type: string,
@@ -84,8 +90,8 @@ export function mapCreditCardDetail(
     minimum_payment_minor: toMoney(detail.minimumPaymentMinor),
     statement_day: detail.statementDay ?? 0,
     payment_due_day: detail.paymentDueDay ?? 0,
-    next_statement_date: toDateStringOrNull(detail.nextStatementDate),
-    next_payment_due_date: toDateStringOrNull(detail.nextPaymentDueDate),
+    next_statement_date: nextCardDate(detail.nextStatementDate, detail.statementDay),
+    next_payment_due_date: nextCardDate(detail.nextPaymentDueDate, detail.paymentDueDay),
     interest_rate_bps: detail.interestRateBps ?? 0,
     payment_strategy: paymentStrategyValue(detail.paymentStrategy),
     payment_strategy_label: paymentStrategyLabel(detail.paymentStrategy),

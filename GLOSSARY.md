@@ -38,6 +38,9 @@ _Avoid_: Scheduled transaction, upcoming transaction
 A bill, transfer, expected pay or card payment the forecast adds by itself.
 _Avoid_: Expected transaction
 
+**Next due date**:
+The day a card's next payment is due: the date saved with its statement or, once that has passed, the card's payment day in the month after. The amounts on that statement belong to the date that has passed, so until a new one is entered, a card set to pay the minimum or the statement balance expects an estimated payment. One set to pay in full expects everything it owes, or an estimated payment while that is more.
+
 **Estimated card payment**:
 A card payment in a month after the next due date, worked out from what was paid to the card in the last six months, or, when nothing was, from its minimum or statement amount, whichever is more. While the card is in use, meaning something was bought on it in the last two months, it is the usual amount, less what has already been paid towards it and anything the card has in credit. In the last week before its due date, or when the card is not in use, it is never more than what the card will still owe.
 
