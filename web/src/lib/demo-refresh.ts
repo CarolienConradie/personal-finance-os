@@ -70,8 +70,10 @@ export async function refreshDemoData(now = new Date()) {
 
   await prisma.$transaction(
     async (tx) => {
+      // Postgres keeps these names in a type of its own, which the live demo's Neon driver
+      // can't read, so both lists ask for them as text.
       const tables = await tx.$queryRaw<Array<{ table_name: string }>>`
-        SELECT table_name FROM information_schema.tables
+        SELECT table_name::text AS table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
       `;
       const emptied = tables
@@ -87,7 +89,8 @@ export async function refreshDemoData(now = new Date()) {
 
       // Move every date and timestamp forward by the same number of whole months.
       const columns = await tx.$queryRaw<Array<{ table_name: string; column_name: string }>>`
-        SELECT table_name, column_name FROM information_schema.columns
+        SELECT table_name::text AS table_name, column_name::text AS column_name
+        FROM information_schema.columns
         WHERE table_schema = 'public'
           AND data_type IN ('date', 'timestamp without time zone', 'timestamp with time zone')
       `;
