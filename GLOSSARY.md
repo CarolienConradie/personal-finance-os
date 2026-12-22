@@ -38,6 +38,9 @@ _Avoid_: Scheduled transaction, upcoming transaction
 A bill, transfer, expected pay or card payment the forecast adds by itself.
 _Avoid_: Expected transaction
 
+**Estimated card payment**:
+A card payment in a month after the next due date, worked out from what was paid to the card in the last six months, or, when nothing was, from its minimum or statement amount, whichever is more. While the card is in use, meaning something was bought on it in the last two months, it is the usual amount, less what has already been paid towards it and anything the card has in credit. In the last week before its due date, or when the card is not in use, it is never more than what the card will still owe.
+
 **Inferred payment**:
 A payment guessed from past ones that repeat, listed for every time it is expected. One that is due and has not been seen stays listed today and comes off the projected balance until it is seen, or is late enough to count as skipped. Entering it yourself replaces the nearest guess, and a bill for the same payment replaces them all from then on.
 _Avoid_: Detected payment, recurring payment

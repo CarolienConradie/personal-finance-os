@@ -19,7 +19,7 @@ import type {
   ReconciliationData,
   ReconciliationItem,
 } from "@/lib/finance/api";
-import { accountBalances } from "@/lib/finance/balances";
+import { accountBalances, countedTransactions } from "@/lib/finance/balances";
 import {
   asEntered,
   claimPayments,
@@ -469,7 +469,7 @@ async function typicalCreditCardPayment(
       accountId: detail.accountId,
       categoryId: category.id,
       amountMinor: { gt: 0n },
-      description: { contains: "credit" },
+      description: { contains: "credit", mode: "insensitive" },
       occurredOn: { gte: start, lte: end },
     },
     select: { occurredOn: true, amountMinor: true },
@@ -496,19 +496,36 @@ async function typicalCreditCardPayment(
   return medianMinor(totals);
 }
 
+/** The cards something was bought on in the last two months. Interest and fees are not use. */
+async function cardsInUse(accounts: Array<{ id: number; type: string }>, today: Date): Promise<Set<number>> {
+  const cards = accounts.filter((account) => account.type === "credit_card");
+  const bought = await prisma.transaction.findMany({
+    where: {
+      ...countedTransactions(cards),
+      type: "expense",
+      amountMinor: { lt: 0n },
+      occurredOn: { gte: addMonthsNoOverflow(today, -2), lt: addDays(today, 1) },
+      NOT: { category: { slug: { in: ["financial.credit_card_interest", "financial.bank_fees"] } } },
+    },
+    distinct: ["accountId"],
+    select: { accountId: true },
+  });
+  return new Set(bought.map((transaction) => transaction.accountId));
+}
+
 /**
- * How much is owed on a card at `dueDate`, given today's balance plus the card
- * activity projected between now and then.
+ * What a card's balance will be at `dueDate`, given today's balance plus the card
+ * activity projected between now and then, payments planned before it included.
  *
  * A credit card balance is negative when money is owed. A *positive* balance means
  * the card has been paid beyond what was owed and is sitting in credit, so nothing
- * is due — taking the absolute value here used to turn that credit into a phantom
+ * is due. Taking the absolute value here used to turn that credit into a phantom
  * amount owed, and produced a credit card repayment in the forecast.
  *
  * `entered` is what you have entered for later dates: a charge adds to what is owed,
  * and money paid in takes off it.
  */
-function projectedCardOutstanding(
+function projectedCardBalance(
   accountId: number,
   dueDate: string,
   balances: Map<number, bigint>,
@@ -526,12 +543,12 @@ function projectedCardOutstanding(
   }
 
   for (const event of events) {
-    if (event.accountId !== accountId) continue;
     if ((event.date <= asOfKey && !event.outstanding) || event.date >= dueDate) continue;
-    balance += event.amountMinor;
+    if (event.accountId === accountId) balance += event.amountMinor;
+    if (event.toAccountId === accountId) balance -= event.amountMinor;
   }
 
-  return owedMinor(balance);
+  return balance;
 }
 
 function creditCardPaymentAmount(
@@ -547,13 +564,8 @@ function creditCardPaymentAmount(
   asOfKey: string,
   entered: Movement[],
 ): bigint {
-  const outstanding = projectedCardOutstanding(
-    detail.accountId,
-    dueDate,
-    balances,
-    events,
-    asOfKey,
-    entered,
+  const outstanding = owedMinor(
+    projectedCardBalance(detail.accountId, dueDate, balances, events, asOfKey, entered),
   );
 
   if (strategy === "minimum") {
@@ -1077,6 +1089,7 @@ async function buildEvents(
 
   const [
     occurrences, commitments, incomeOccurrences, cardDetails, detected, futureEntries, landedEntries,
+    usedCards,
   ] = await Promise.all([
     prisma.recurringOccurrence.findMany({
       where: {
@@ -1116,6 +1129,7 @@ async function buildEvents(
     futureMovements(accounts, today, readTo),
     // Money paid to a card counts for up to a month, from the due date before.
     landedPayments(accounts, addMonthsNoOverflow(readFrom, -1), today),
+    cardsInUse(accounts, today),
   ]);
 
   const slotKey = (paymentId: number, date: Date) => `${paymentId}:${dateKey(date)}`;
@@ -1296,6 +1310,9 @@ async function buildEvents(
 
     let nextDueDate = dueDate;
     let lastDueDate = dueDate;
+    // What will be bought on a card in use before the payments estimated so far. They pay
+    // for that, so without it each one would look like money the card has in credit.
+    let stillToBuy = 0n;
     let guard = 0;
     while (nextDueDate < readFrom && guard < 24) {
       lastDueDate = nextDueDate;
@@ -1307,25 +1324,34 @@ async function buildEvents(
       if (nextDueDate > dueDate && nextDueDate >= readFrom) {
         const dueOn = dateKey(nextDueDate);
         const lastDueOn = dateKey(lastDueDate);
+        const usual = BigInt(Math.abs(typical));
+        // While a card is in use, more will be bought on it before a payment this far off,
+        // so what it owes by now says little and the usual amount is asked for.
+        const moreToCome = usedCards.has(detail.accountId) && daysUntil(today, nextDueDate) > samePaymentDays;
         const due = {
           cardId: detail.accountId,
           dueOn,
-          countsFrom: cardPaymentsCountFrom(strategy, lastDueDate, nextDueDate),
+          countsFrom: cardPaymentsCountFrom(moreToCome ? "median" : strategy, lastDueDate, nextDueDate),
           today: dateKey(today),
         };
+        const boughtBefore = stillToBuy;
         const payment = planCardPayment(due, (counted, held) => {
-          const outstandingWith = (movements: Movement[]) =>
-            projectedCardOutstanding(detail.accountId, dueOn, held, events, dateKey(today), movements);
-          const usual = BigInt(Math.abs(typical));
-          const known = outstandingWith([]);
-          // Anything entered for before the last payment was part of that one.
-          const projectedOutstanding = outstandingWith(counted.filter((movement) => movement.date >= lastDueOn));
-          // Never project a repayment larger than what the card is expected to owe,
-          // and project nothing at all while it is paid up or in credit. A card paid in
-          // full also pays what you entered, on top of the usual amount.
+          const balanceWith = (movements: Movement[]) =>
+            projectedCardBalance(detail.accountId, dueOn, held, events, dateKey(today), movements) - boughtBefore;
+          const balance = balanceWith(counted);
+          const outstanding = owedMinor(balance);
+          // The payment before this one covers what was entered ahead of it.
+          const outstandingBefore = owedMinor(balanceWith(counted.filter((movement) =>
+            movement.date < lastDueOn
+            || (movement.date === lastDueOn && movement.toAccount?.id === detail.accountId))));
+          // Otherwise never project a repayment larger than what the card is expected to
+          // owe, and project nothing at all while it is paid up or in credit.
+          const upToUsual = (owed: bigint) =>
+            moreToCome ? maxBigInt(0n, usual - maxBigInt(0n, balance)) : minBigInt(usual, owed);
+          // A card paid in full also pays what you entered since, on top of the usual amount.
           const estimate = strategy === "full_balance"
-            ? minBigInt(usual, known) + projectedOutstanding - known
-            : minBigInt(usual, projectedOutstanding);
+            ? upToUsual(outstandingBefore) + outstanding - outstandingBefore
+            : upToUsual(outstanding);
           if (estimate <= 0n) return null;
 
           return {
@@ -1349,6 +1375,7 @@ async function buildEvents(
         }, balances, unclaimed, landed, landedEntries);
         if (payment.event) events.push(stillToPay(payment.event));
         if (payment.alreadyPaid) alreadyPaid.push(payment.alreadyPaid);
+        if (moreToCome) stillToBuy += usual;
       }
 
       lastDueDate = nextDueDate;

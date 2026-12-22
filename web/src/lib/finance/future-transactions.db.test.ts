@@ -467,20 +467,25 @@ describe("a credit card and a later date", () => {
     expect(await eventsFor(15)).toEqual(expected);
   });
 
-  it("adds each charge to the first payment after it, and no other", async () => {
+  it.each([
+    ["is in use, on top of the usual amount", -20, 25_000],
+    ["is not used any more", -90, 0],
+  ])("adds each charge to the first payment after it, and no other, when the card %s", async (_which, bought, usual) => {
     await createAccount("Cheque");
-    const card = await createCard(10, 120_000, "full_balance", 25_000);
+    const card = await createCard(10, 0, "full_balance", 25_000);
+    await enter(card.id, bought, -120_000, "Fridge");
     const cardPayments = async () =>
       (await forecastFor(45)).events
         .filter((event) => event.kind === "credit_card")
         .map((event) => [event.date, event.amount_minor]);
-    expect(await cardPayments()).toEqual([[key(10), -120_000], [key(38), -25_000]]);
+    const next = (amount: number) => (amount > 0 ? [[key(38), -amount]] : []);
+    expect(await cardPayments()).toEqual([[key(10), -120_000], ...next(usual)]);
 
     await enter(card.id, 4, -30_000, "Plane ticket");
-    expect(await cardPayments()).toEqual([[key(10), -150_000], [key(38), -25_000]]);
+    expect(await cardPayments()).toEqual([[key(10), -150_000], ...next(usual)]);
 
     await enter(card.id, 20, -40_000, "Hotel");
-    expect(await cardPayments()).toEqual([[key(10), -150_000], [key(38), -65_000]]);
+    expect(await cardPayments()).toEqual([[key(10), -150_000], ...next(usual + 40_000)]);
   });
 
   it("pays one charge once on a card that owes nothing", async () => {
@@ -1098,6 +1103,169 @@ describe("a card payment made weeks before its due date", () => {
     }
 
     expect(await eventsFor(20)).toEqual([]);
+  });
+});
+
+describe("a card payment in the months after this one", () => {
+  /**
+   * A card owing `owedMinor` that was last bought on a month ago, and that has been paid
+   * R2 000 a month. Due in `days`, and on the same day of the month from then on.
+   */
+  async function createUsedCard(
+    days: number,
+    owedMinor: number,
+    strategy = "full_balance",
+    { bought = -30, paidAs = "Credit card repayment", statement = 0 } = {},
+  ) {
+    const card = await createCard(days, owedMinor, strategy, 0, statement);
+    const { id: categoryId } = await prisma.category.create({
+      data: { name: "Credit card payments", slug: "financial.credit_card_payment", type: "transfer" },
+    });
+    for (const [paidOn, boughtOn, shop] of [[-83, bought - 60, "Florist"], [-52, bought - 30, "Garage"], [-21, bought, "Bookshop"]] as const) {
+      await enter(card.id, boughtOn, -200_000, shop);
+      await enter(card.id, paidOn, 200_000, paidAs, { type: "transfer", categoryId });
+    }
+    return card;
+  }
+
+  it.each(["Credit card repayment", "CREDIT PAYMENT", "credit payment"])(
+    "is the usual amount when the bank words past ones as %s",
+    async (paidAs) => {
+      await createAccount("Cheque");
+      await createUsedCard(4, 900_000, "minimum", { paidAs, statement: 620_000 });
+
+      expect((await eventsFor(40)).at(-1)).toEqual(["2026-03-14", "Credit card repayment (recent median)", -200_000]);
+    },
+  );
+
+  it("stays the same from before this month's is paid until a week before its own day", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createUsedCard(4, 300_000);
+
+    for (const day of [0, 3, 4, 5, 11, 12, 24]) {
+      onDay(day);
+      if (day === 4) await payCard(cheque.id, card.id, 4, 300_000);
+      const { events, ending_main_minor: end } = await buildForecast(inDays(day), inDays(40));
+      expect(events.at(-1), key(day)).toMatchObject({ date: "2026-03-14", status: "estimated", amount_minor: -200_000 });
+      expect(end, key(day)).toBe(500_000);
+    }
+  });
+
+  it.each([
+    ["nothing", 0, []],
+    ["less than usual", 50_000, [["2026-03-14", -50_000]]],
+    ["more than usual", 350_000, [["2026-03-14", -200_000]]],
+  ])("is never more than the card owes in the last week, when that is %s", async (_which, owed, expected) => {
+    await createAccount("Cheque");
+    const card = await createUsedCard(4, 0);
+    if (owed > 0) await enter(card.id, 20, -owed, "Hotel");
+    onDay(25);
+
+    const { events } = await buildForecast(inDays(25), inDays(40));
+
+    expect(events.map((event) => [event.date, event.amount_minor])).toEqual(expected);
+  });
+
+  it("is only what is still owed when the card is not used any more", async () => {
+    await createAccount("Cheque");
+    await createCard(4, 100_000, "minimum", 40_000);
+
+    expect((await eventsFor(80)).map(([date, , amount]) => [date, amount])).toEqual([
+      [key(4), -40_000],
+      ["2026-03-14", -40_000],
+      ["2026-04-14", -20_000],
+    ]);
+  });
+
+  it.each([
+    ["was bought on more than two months ago", { bought: -63 }, null],
+    ["has only been charged interest and fees since", { bought: -63 }, ["financial.credit_card_interest", "financial.bank_fees"]],
+  ])("counts a card as not used when it %s", async (_which, fields, charges) => {
+    await createAccount("Cheque");
+    const card = await createUsedCard(4, 300_000, "full_balance", fields);
+    for (const slug of charges ?? []) {
+      const { id } = await prisma.category.create({ data: { name: slug, slug, type: "expense" } });
+      await enter(card.id, -10, -5_000, slug, { categoryId: id });
+    }
+
+    expect(await eventsFor(40)).toEqual([[key(4), "Credit card payoff", -300_000 - 5_000 * (charges ?? []).length]]);
+  });
+
+  it.each(["minimum", "statement", "full_balance"])("comes back every month on a card that pays the %s", async (strategy) => {
+    await createAccount("Cheque");
+    await createUsedCard(4, 300_000, strategy, { statement: 100_000 });
+
+    expect((await eventsFor(110)).slice(-3).map(([date, , amount]) => [date, amount])).toEqual([
+      ["2026-03-14", -200_000],
+      ["2026-04-14", -200_000],
+      ["2026-05-14", -200_000],
+    ]);
+  });
+
+  it.each([
+    [50_000, [-150_000, -200_000, -200_000]],
+    [250_000, [0, -150_000, -200_000]],
+  ])("is less, once, by the R%d the card has in credit", async (credit, expected) => {
+    await createAccount("Cheque");
+    await createUsedCard(4, -credit);
+    const dates = ["2026-03-14", "2026-04-14", "2026-05-14"];
+
+    expect((await eventsFor(110)).map(([date, , amount]) => [date, amount]))
+      .toEqual(dates.map((date, index) => [date, expected[index]]).filter(([, amount]) => amount !== 0));
+  });
+
+  it("adds a charge entered for a later month to that month's payment only", async () => {
+    await createAccount("Cheque");
+    const card = await createUsedCard(4, 300_000);
+    // Between the payments of 14 March and 14 April.
+    await enter(card.id, 45, -40_000, "Hotel");
+
+    const { events } = await forecastFor(110);
+    expect(events.filter((event) => event.kind === "credit_card").map((event) => event.amount_minor))
+      .toEqual([-300_000, -200_000, -240_000, -200_000]);
+  });
+
+  it.each([
+    ["minimum", -1, 200_000, []],
+    ["full_balance", -1, 200_000, []],
+    ["minimum", -1, 80_000, [["2026-02-28", -120_000]]],
+    ["full_balance", -1, 80_000, [["2026-02-28", -120_000]]],
+    ["minimum", 3, 80_000, [[key(3), -80_000], ["2026-02-28", -120_000]]],
+    ["full_balance", 3, 80_000, [[key(3), -80_000], ["2026-02-28", -120_000]]],
+  ])("asks a card that pays the %s for the rest once some is paid early", async (strategy, day, paid, expected) => {
+    const cheque = await createAccount("Cheque");
+    // Last due on 31 January, so money counts towards 28 February from 8 February.
+    const card = await createUsedCard(-10, 200_000, strategy);
+    const payments = async () => (await forecastFor(55)).events.map((event) => [event.date, event.amount_minor]);
+    const march = ["2026-03-31", -200_000];
+    expect(await payments()).toEqual([["2026-02-28", -200_000], march]);
+
+    await payCard(cheque.id, card.id, day, paid);
+
+    expect(await payments()).toEqual([...expected, march]);
+  });
+
+  it.each([
+    ["before this month's is due", 2],
+    ["on the day it is due", 4],
+  ])("stays the same when part of this month's is entered for %s", async (_when, day) => {
+    const cheque = await createAccount("Cheque");
+    const card = await createUsedCard(4, 300_000);
+    await payCard(cheque.id, card.id, day, 100_000);
+
+    expect((await eventsFor(40)).at(-1)).toEqual(["2026-03-14", "Credit card repayment (recent median)", -200_000]);
+    expect((await forecastFor(40)).ending_main_minor).toBe(500_000);
+  });
+
+  it("leaves out what a planned transfer to the card will have paid", async () => {
+    const cheque = await createAccount("Cheque");
+    const card = await createCard(10, 300_000);
+    await createBill(cheque.id, 3, 100_000, "Card top up", { transferToAccountId: card.id });
+
+    expect(await eventsFor(15)).toEqual([
+      [key(3), "Card top up", -100_000],
+      [key(10), "Credit card payoff", -200_000],
+    ]);
   });
 });
 
