@@ -60,6 +60,14 @@ _Avoid_: Duplicate, match
 A bill, transfer or card payment that a transaction dated before its due date has paid, going by the same payment rule. The money is out of today's balance already, so the forecast leaves the planned payment out. It is not marked paid: that stays yours to do.
 _Avoid_: Prepaid, settled
 
+**Forecast accuracy**:
+What was expected to go out over the last thirty days, compared with what did. Bills, card payments, planned transfers and inferred payments are compared, with inferred ones worked out only from what was paid before those thirty days. A payment belongs to them when it was made in them, whenever it was due. One still waited for is listed but not counted, and so is one marked paid with no transaction to show it.
+_Avoid_: Reconciliation, forecast versus actual
+
+**Everyday spending**:
+Money spent that was never a bill or a regular payment, such as groceries or a coffee. Forecast accuracy adds it up and leaves it out of the comparison. Money moved between your own accounts is not part of it.
+_Avoid_: Unexpected spending, not forecast
+
 ## Net worth
 
 **Net worth**:

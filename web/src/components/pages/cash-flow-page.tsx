@@ -388,7 +388,7 @@ export function CashFlowPage() {
         </CardContent>
       </Card>
 
-      <ReconciliationPanel from={forecast.from} to={forecast.to} />
+      <ReconciliationPanel />
     </div>
   )
 }

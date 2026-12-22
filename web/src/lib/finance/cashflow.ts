@@ -32,6 +32,7 @@ import {
   paidTowardsCard,
   samePaymentDays,
   samePaymentScore,
+  sharesName,
   type CardDue,
   type Movement,
 } from "@/lib/finance/future-transactions";
@@ -76,6 +77,8 @@ interface InternalEvent {
   dueOn?: string;
   /** True when it is listed today and has not been paid, so it still has to come off. */
   outstanding?: boolean;
+  /** The transaction that paid it on its day or after, for one still listed on that day. */
+  paidBy?: number;
   paidSoFar?: PaidSoFar;
 }
 
@@ -757,7 +760,11 @@ function displayName(transactions: TransactionWithRelations[], key: string): str
   return titleCase(winner.label.toLowerCase());
 }
 
-async function detectRecurring(today: Date, until: Date): Promise<DetectedItem[]> {
+/**
+ * The payments that repeat, with the days each is expected from `today` to `until`. They
+ * are worked out from the transactions up to `seenUntil`.
+ */
+async function detectRecurring(today: Date, until: Date, seenUntil: Date): Promise<DetectedItem[]> {
   const recentCutoff = addDays(today, -180);
   const [transactions, dismissedRows] = await Promise.all([
     prisma.transaction.findMany({
@@ -766,7 +773,7 @@ async function detectRecurring(today: Date, until: Date): Promise<DetectedItem[]
         type: { in: ["expense", "fee"] },
         status: { in: [...countedStatuses] },
         excludeFromReports: false,
-        occurredOn: { gte: addDays(today, -365), lte: today },
+        occurredOn: { gte: addDays(today, -365), lte: seenUntil },
       },
       include: { account: true, category: true },
       orderBy: { occurredOn: "asc" },
@@ -1090,6 +1097,9 @@ function cardPaymentsCountFrom(strategy: PaymentStrategy, lastDueDate: Date, due
  *
  * A bill or card payment that is overdue is listed today when the range includes today,
  * and otherwise on the day it was due.
+ *
+ * Guesses are given from `guessFrom` on. When that is before today they go only by what
+ * was paid before that day, so they can be compared with what was paid since.
  */
 async function buildEvents(
   today: Date,
@@ -1097,6 +1107,7 @@ async function buildEvents(
   to: Date,
   balances: Map<number, bigint>,
   accounts: Array<{ id: number; name: string; type: string; isActive: boolean }>,
+  guessFrom: Date,
 ): Promise<{ events: InternalEvent[]; alreadyPaid: InternalEvent[] }> {
   const planned: InternalEvent[] = [];
   const earlier: InternalEvent[] = [];
@@ -1146,7 +1157,7 @@ async function buildEvents(
       where: { nextPaymentDueDate: { not: null } },
       include: { account: true },
     }),
-    detectRecurring(today, readTo),
+    detectRecurring(guessFrom, readTo, guessFrom < today ? addDays(guessFrom, -1) : today),
     futureMovements(accounts, today, readTo),
     // Money paid to a card counts for up to a month, from the due date before.
     landedPayments(accounts, addMonthsNoOverflow(readFrom, -1), today),
@@ -1261,7 +1272,10 @@ async function buildEvents(
   const claims = claimPayments(planned, earlier, unclaimed, landed);
   const alreadyPaid: InternalEvent[] = claims.alreadyPaid;
   const stillToPay = (event: InternalEvent) => (to < today ? event : carryUnpaid(event, today));
-  const events = claims.events.map((event) => (claims.paid.has(event) ? event : stillToPay(event)));
+  const events = claims.events.map((event) => {
+    const paidBy = claims.paid.get(event);
+    return paidBy === undefined ? stillToPay(event) : { ...event, paidBy };
+  });
 
   const defaultPaymentAccount = accounts.find(
     (account) => account.type === "cheque" && account.isActive,
@@ -1514,6 +1528,7 @@ function mapEvent(event: InternalEvent): ForecastEvent {
     pattern_key: event.patternKey,
     payment_strategy: event.paymentStrategy,
     transaction_id: event.transactionId,
+    paid_by: event.paidBy,
     exclude_from_budget: event.excludeFromBudget,
     due_on: event.dueOn,
     paid_so_far: event.paidSoFar && {
@@ -1552,6 +1567,7 @@ export async function buildForecast(
   fromInput: Date,
   toInput: Date,
   asOf: Date = new Date(),
+  guessFrom: Date = asOf,
 ): Promise<ForecastData> {
   let from = startOfDay(fromInput);
   let to = startOfDay(toInput);
@@ -1586,7 +1602,9 @@ export async function buildForecast(
     .map((account) => account.id);
 
   const startingMain = sumBalances(balances, chequeIds);
-  const { events, alreadyPaid } = await buildEvents(asOfDay, from, to, balances, accounts);
+  const { events, alreadyPaid } = await buildEvents(
+    asOfDay, from, to, balances, accounts, startOfDay(guessFrom),
+  );
 
   // Only days after today are replayed onto balances: what has already happened is in
   // the balance the account reports. A payment listed today that nothing has been seen to
@@ -1726,30 +1744,57 @@ interface ExpectedOutflow {
   forecastMinor: number;
   accountId: number | null;
   accountName: string | null;
+  toAccountName: string | null;
   /** The transactions known to be it: what an obligation points at, or a card payment's parts. */
   linkedTransactionIds: number[];
   /** True when this came from an obligation that is already marked paid. */
   settled: boolean;
   /** True when it was entered for a later date, so nothing that has happened is it. */
   entered: boolean;
+  /** What the bank calls it every time, for one guessed from past payments. */
+  patternKey?: string;
+  /** How many days from its own a transaction can be and still be it. */
+  matchDays: number;
+  /** The last day it is waited for. After that it is missed. */
+  waitUntil: string;
 }
 
-function obligationWords(value: string): string[] {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .split(" ")
-    .filter((word) => word.length >= 4);
+/**
+ * How well a transaction fits a payment we expected, lowest first, or null when it is not it.
+ *
+ * It needs a word of the name in common, or the exact amount from the same account. Going
+ * by a similar amount alone would take the week's groceries for a bill nobody paid.
+ */
+function expectedPaymentScore(
+  expected: ExpectedOutflow,
+  transaction: { accountId: number; occurredOn: Date; description: string; amountMinor: bigint },
+): number | null {
+  const days = Math.abs(daysUntil(fromDateKey(expected.date), startOfDay(transaction.occurredOn)));
+  if (days > expected.matchDays) return null;
+
+  const gap = Math.abs(Math.abs(Number(transaction.amountMinor)) - expected.forecastMinor);
+  const sameAccount = expected.accountId === null || expected.accountId === transaction.accountId;
+  // Worded the same as every time before, it is the same payment whatever it came to.
+  const repeats = normaliseDetectedDescription(transaction.description) === expected.patternKey;
+  const named = repeats || sharesName(expected, transaction.description);
+  // One marked paid by hand did happen, so its amount can be further off.
+  const spread = expected.settled ? 0.6 : 0.35;
+  if (!repeats && gap > Math.round(expected.forecastMinor * spread)) return null;
+  if (!named && (gap > 0 || !sameAccount || expected.patternKey !== undefined)) return null;
+
+  return days * 100_000 + gap + (sameAccount ? 0 : 500_000) - (named ? 400_000 : 0);
 }
 
-/** Do an obligation's name and a bank line plausibly describe the same payment? */
-function describesSameObligation(title: string, description: string): boolean {
-  const words = obligationWords(title);
-  if (words.length === 0) return false;
-  const haystack = description.toLowerCase().replace(/[^a-z0-9]+/g, " ");
-  return words.some((word) => haystack.includes(word));
-}
-
+/**
+ * Compares what was expected to go out between `from` and `to` with what did.
+ *
+ * Only bills, card payments, planned transfers and regular payments are compared. All
+ * other spending was never expected, so it is added up and left out of the comparison.
+ * So is what is still waited for, and what you marked paid with no transaction to show it.
+ *
+ * A payment belongs to the range when it was made in it, whenever it was due. One not
+ * seen belongs to it when it was due in it.
+ */
 export async function buildReconciliation(fromInput: Date, toInput: Date): Promise<ReconciliationData> {
   let from = startOfDay(fromInput);
   let to = startOfDay(toInput);
@@ -1757,8 +1802,20 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
 
   if (to < from) [from, to] = [to, from];
 
-  const forecast = await buildForecast(from, to);
+  // What was paid in the range can be for a bill due the week before it, or towards a card
+  // due up to a month after. Guesses start with the range, to go by what was known then.
+  const forecast = await buildForecast(
+    addDays(from, -samePaymentDays),
+    addMonthsNoOverflow(to, 1),
+    today,
+    from < today ? from : today,
+  );
 
+  const inRange = { gte: from, lte: to };
+  const dueOrPaidInRange = [
+    { transactionId: null, dueDate: inRange },
+    { transaction: { occurredOn: inRange } },
+  ];
   const [actualRows, settledOccurrences, settledCommitments] = await Promise.all([
     prisma.transaction.findMany({
       where: {
@@ -1776,52 +1833,41 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
     // Obligations already marked paid drop out of the forecast, so without these the
     // transactions behind them look like spending nobody planned for.
     prisma.recurringOccurrence.findMany({
-      where: {
-        status: "paid",
-        dueDate: { gte: from, lte: to },
-        recurringPayment: { deletedAt: null },
-      },
-      include: { recurringPayment: { include: { account: true } } },
+      where: { status: "paid", recurringPayment: { deletedAt: null }, OR: dueOrPaidInRange },
+      include: { recurringPayment: { include: { account: true, transferToAccount: true } } },
       orderBy: { dueDate: "asc" },
     }),
     prisma.commitment.findMany({
-      where: {
-        status: "paid",
-        deletedAt: null,
-        dueDate: { gte: from, lte: to },
-      },
-      include: { account: true },
+      where: { status: "paid", deletedAt: null, OR: dueOrPaidInRange },
+      include: { account: true, transferToAccount: true },
       orderBy: { dueDate: "asc" },
     }),
   ]);
 
-  const forecastOutflows: ExpectedOutflow[] = forecast.events
-    .filter((event) => event.amount_minor < 0)
-    .map((event) => ({
-      // An overdue payment was missed on the day it was due, when the range goes back that far.
-      date: event.due_on !== undefined && event.due_on >= dateKey(from) ? event.due_on : event.date,
-      title: event.title,
-      kind: event.kind,
-      referenceId: String(event.reference_id),
-      forecastMinor: Math.abs(event.amount_minor),
-      accountId: event.account_id,
-      accountName: event.account_name ?? null,
-      linkedTransactionIds: [],
-      settled: false,
-      entered: event.transaction_id !== undefined,
-    }));
-
   const isInRange = (day: string) => day >= dateKey(from) && day <= dateKey(to);
   const isLinked = (id: number | null | undefined): id is number => id !== null && id !== undefined;
+  /** The day it was due or, when that is outside the range, the day it was paid. */
+  const dayFor = (dueOn: string, transactionIds: number[]) => {
+    if (isInRange(dueOn)) return dueOn;
+    const paid = actualRows.findLast((row) => transactionIds.includes(row.id));
+    return paid ? dateKey(paid.occurredOn) : dueOn;
+  };
+
+  const expectedOutflows: ExpectedOutflow[] = [];
   // One transaction stands for one payment, and a bill that names it comes first.
   const free = new Set(actualRows.map((row) => row.id));
   for (const { transactionId } of [...settledOccurrences, ...settledCommitments]) {
     if (isLinked(transactionId)) free.delete(transactionId);
   }
 
-  const paidOutflow = (event: ForecastEvent, title: string, date: string, askedMinor: number, ids: number[]) => {
+  const paidOutflow = (
+    event: ForecastEvent,
+    ids: number[],
+    { title = event.title, dueOn = event.date, askedMinor = Math.abs(event.amount_minor) } = {},
+  ) => {
     for (const id of ids) free.delete(id);
-    forecastOutflows.push({
+    const date = dayFor(dueOn, ids);
+    expectedOutflows.push({
       date,
       title,
       kind: event.kind,
@@ -1829,165 +1875,172 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       forecastMinor: askedMinor,
       accountId: event.account_id,
       accountName: event.account_name,
+      toAccountName: event.to_account_name,
       linkedTransactionIds: ids,
       settled: false,
       entered: false,
+      matchDays: samePaymentDays,
+      waitUntil: date,
     });
   };
 
-  // One paid before the range has nothing here to match, and is no longer waited for.
+  // One paid outside the range has nothing here to match, and is no longer waited for.
   for (const event of forecast.already_paid) {
-    if (event.paid_so_far || !isInRange(event.date)) continue;
-    if (!isLinked(event.transaction_id) || !free.has(event.transaction_id)) continue;
-    paidOutflow(event, event.title, event.date, Math.abs(event.amount_minor), [event.transaction_id]);
+    if (event.paid_so_far) continue;
+    if (isLinked(event.transaction_id) && free.has(event.transaction_id)) paidOutflow(event, [event.transaction_id]);
   }
 
   for (const event of [...forecast.already_paid, ...forecast.events]) {
     if (!event.paid_so_far) continue;
     const { title, due_on: dueOn, asked_minor: askedMinor, transactions } = event.paid_so_far;
-    const isOpen = forecast.events.includes(event);
-    if (!isOpen && !isInRange(dueOn)) continue;
     const here = transactions.filter((transaction) => free.has(transaction.id));
     if (here.length === 0) continue;
     // What was paid before the range, or is another payment's, is not for these to pay.
     const elsewhere = transactions
       .filter((transaction) => !here.includes(transaction))
       .reduce((total, transaction) => total + transaction.amount_minor, 0);
-    paidOutflow(
-      event,
-      isOpen ? `${title} · part paid` : title,
-      isInRange(dueOn) ? dueOn : event.date,
-      Math.max(0, askedMinor - elsewhere),
-      here.map((transaction) => transaction.id),
-    );
+    paidOutflow(event, here.map((transaction) => transaction.id), {
+      title: forecast.events.includes(event) ? `${title} · part paid` : title,
+      dueOn,
+      askedMinor: Math.max(0, askedMinor - elsewhere),
+    });
   }
 
+  for (const event of forecast.events) {
+    if (event.amount_minor >= 0) continue;
+    if (event.paid_by !== undefined) {
+      if (free.has(event.paid_by)) paidOutflow(event, [event.paid_by]);
+      continue;
+    }
+
+    // An overdue payment goes on the day it was due, when the range goes back that far.
+    const date = event.due_on !== undefined && event.due_on >= dateKey(from) ? event.due_on : event.date;
+    if (!isInRange(date)) continue;
+    const isGuess = event.kind === "detected";
+    const matchDays = isGuess ? inferredEventToleranceDays(event.cadence_label ?? "") : samePaymentDays;
+    const lastDay = isGuess ? dateKey(addDays(fromDateKey(date), matchDays)) : date;
+    expectedOutflows.push({
+      date,
+      title: event.title,
+      kind: event.kind,
+      referenceId: String(event.reference_id),
+      forecastMinor: Math.abs(event.amount_minor),
+      accountId: event.account_id,
+      accountName: event.account_name ?? null,
+      toAccountName: event.to_account_name,
+      linkedTransactionIds: [],
+      settled: false,
+      entered: event.transaction_id !== undefined,
+      patternKey: event.pattern_key,
+      matchDays,
+      // An overdue one is still in the forecast, so it is still waited for.
+      waitUntil: event.due_on === undefined ? lastDay : dateKey(today),
+    });
+  }
+
+  const markedPaid = (
+    referenceId: string,
+    title: string,
+    kind: string,
+    obligation: { dueDate: Date; amountMinor: bigint; transactionId: number | null },
+    payment: {
+      accountId: number | null;
+      account: { name: string } | null;
+      transferToAccountId: number | null;
+      transferToAccount: { name: string } | null;
+    },
+  ) => {
+    const linkedTransactionIds = [obligation.transactionId].filter(isLinked);
+    const date = dayFor(dateKey(obligation.dueDate), linkedTransactionIds);
+    expectedOutflows.push({
+      date,
+      title,
+      kind: payment.transferToAccountId !== null ? "transfer" : kind,
+      referenceId,
+      forecastMinor: Math.abs(Number(obligation.amountMinor)),
+      accountId: payment.accountId,
+      accountName: payment.account?.name ?? null,
+      toAccountName: payment.transferToAccount?.name ?? null,
+      linkedTransactionIds,
+      settled: true,
+      entered: false,
+      // Ticked off by hand, so look further for it than for one nobody has vouched for.
+      matchDays: 14,
+      waitUntil: date,
+    });
+  };
   for (const occurrence of settledOccurrences) {
-    const amount = occurrence.amountMinor < 0n ? -occurrence.amountMinor : occurrence.amountMinor;
-    forecastOutflows.push({
-      date: dateKey(occurrence.dueDate),
-      title: occurrence.recurringPayment.name,
-      kind: occurrence.recurringPayment.transferToAccountId !== null ? "transfer" : "recurring",
-      referenceId: `occurrence:${occurrence.id}`,
-      forecastMinor: Number(amount),
-      accountId: occurrence.recurringPayment.accountId,
-      accountName: occurrence.recurringPayment.account?.name ?? null,
-      linkedTransactionIds: [occurrence.transactionId].filter(isLinked),
-      settled: true,
-      entered: false,
-    });
+    const payment = occurrence.recurringPayment;
+    markedPaid(`occurrence:${occurrence.id}`, payment.name, "recurring", occurrence, payment);
   }
-
   for (const commitment of settledCommitments) {
-    const amount = commitment.amountMinor < 0n ? -commitment.amountMinor : commitment.amountMinor;
-    forecastOutflows.push({
-      date: dateKey(commitment.dueDate),
-      title: commitment.description,
-      kind: commitment.transferToAccountId !== null ? "transfer" : "commitment",
-      referenceId: `commitment:${commitment.id}`,
-      forecastMinor: Number(amount),
-      accountId: commitment.accountId,
-      accountName: commitment.account?.name ?? null,
-      linkedTransactionIds: [commitment.transactionId].filter(isLinked),
-      settled: true,
-      entered: false,
-    });
+    markedPaid(`commitment:${commitment.id}`, commitment.description, "commitment", commitment, commitment);
   }
 
-  forecastOutflows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  expectedOutflows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 
   const actuals = new Map(actualRows.map((row) => [row.id, row]));
-  const items: ReconciliationItem[] = [];
+  const matches = new Map<ExpectedOutflow, typeof actualRows>();
 
   // An obligation that names its transaction is matched outright: no guessing by
-  // date and amount, and the transaction can never be reported as unexpected.
-  const linkedRows = new Map<string, typeof actualRows>();
-  for (const expected of forecastOutflows) {
+  // date and amount, and the transaction can never be taken for another.
+  for (const expected of expectedOutflows) {
     const linked = expected.linkedTransactionIds.flatMap((id) => actuals.get(id) ?? []);
     if (linked.length === 0) continue;
-    linkedRows.set(expected.referenceId, linked);
+    matches.set(expected, linked);
     for (const row of linked) actuals.delete(row.id);
   }
 
-  for (const event of forecastOutflows) {
-    const forecastMinor = event.forecastMinor;
-    const eventDate = startOfDay(fromDateKey(event.date));
-    let matches = linkedRows.get(event.referenceId) ?? [];
+  // The best fits are settled first, and each transaction stands for one payment only.
+  const fits = expectedOutflows
+    .filter((expected) => !matches.has(expected) && !expected.entered)
+    .flatMap((expected) =>
+      [...actuals.values()].flatMap((transaction) => {
+        const score = expectedPaymentScore(expected, transaction);
+        return score === null ? [] : { expected, transaction, score };
+      }),
+    )
+    .sort((a, b) => a.score - b.score);
+  for (const { expected, transaction } of fits) {
+    if (matches.has(expected) || !actuals.delete(transaction.id)) continue;
+    matches.set(expected, [transaction]);
+  }
 
-    if (matches.length === 0 && !event.entered) {
-      let match: (typeof actualRows)[number] | null = null;
-      let bestScore = Number.POSITIVE_INFINITY;
-      // Something marked paid by hand did happen, so search a wider window for it
-      // rather than leaving its transaction to be reported as unexpected.
-      const dayWindow = event.settled ? 14 : 7;
-      const lowerBound = event.settled ? 0.4 : 0.65;
-      const upperBound = event.settled ? 1.6 : 1.35;
-
-      for (const transaction of actuals.values()) {
-        const days = Math.abs(
-          Math.round((transaction.occurredOn.getTime() - eventDate.getTime()) / 86400000),
-        );
-        if (days > dayWindow) continue;
-
-        const actualMinor = Math.abs(Number(transaction.amountMinor));
-        if (actualMinor < Math.round(forecastMinor * lowerBound)) continue;
-        if (actualMinor > Math.round(forecastMinor * upperBound)) continue;
-
-        const score =
-          days * 100000
-          + Math.abs(actualMinor - forecastMinor)
-          + (event.accountId !== null && event.accountId !== transaction.accountId ? 500000 : 0)
-          - (describesSameObligation(event.title, transaction.description) ? 400000 : 0);
-
-        if (score < bestScore) {
-          bestScore = score;
-          match = transaction;
-        }
-      }
-
-      if (match) {
-        actuals.delete(match.id);
-        matches = [match];
-      }
-    }
-
-    const isMatched = matches.length > 0;
-    const actualMinor = isMatched
-      ? matches.reduce((total, row) => total + Math.abs(Number(row.amountMinor)), 0)
+  const items: ReconciliationItem[] = expectedOutflows.map((expected) => {
+    const { forecastMinor } = expected;
+    const paid = matches.get(expected) ?? [];
+    const actualMinor = paid.length > 0
+      ? paid.reduce((total, row) => total + Math.abs(Number(row.amountMinor)), 0)
       : null;
     const varianceMinor = actualMinor !== null ? actualMinor - forecastMinor : null;
-    const outlier = varianceMinor !== null
-      && Math.abs(varianceMinor) > Math.max(5000, Math.round(forecastMinor * 0.25));
-    const isPending = !isMatched && (event.kind === "detected" || eventDate >= today);
-    const status: ReconciliationItem["status"] = isMatched
-      ? "matched"
-      : event.settled
-        ? "settled"
-        : isPending
-          ? "pending"
-          : "missed";
+    const notSeen = expected.waitUntil >= dateKey(today) ? "pending" : "missed";
 
-    items.push({
-      date: event.date,
-      label: event.title,
-      kind: event.kind,
-      reference_id: event.referenceId,
+    return {
+      date: expected.date,
+      label: expected.title,
+      kind: expected.kind,
+      reference_id: expected.referenceId,
       forecast_minor: forecastMinor,
       actual_minor: actualMinor,
       variance_minor: varianceMinor,
-      status,
-      outlier,
-      account_name: event.accountName,
-      actual_description: matches.length > 1 ? `${matches.length} payments` : matches[0]?.description ?? null,
-    });
-  }
+      status: actualMinor !== null ? "matched" : expected.settled ? "settled" : notSeen,
+      outlier: varianceMinor !== null
+        && Math.abs(varianceMinor) > Math.max(5000, Math.round(forecastMinor * 0.25)),
+      account_name: expected.accountName,
+      actual_description: paid.length > 1 ? `${paid.length} payments` : paid[0]?.description ?? null,
+    };
+  });
 
+  const everydaySpending: number[] = [];
   for (const transaction of actuals.values()) {
+    const actualMinor = Math.abs(Number(transaction.amountMinor));
     // Settling a card or a bond is money moving between your own accounts, and the
-    // forecast drops the event once there is nothing left to pay — so without this the
-    // payment you just made comes back as spending nobody planned for.
-    const isOwnTransfer = transaction.category !== null
-      && transferCategorySlugs.has(transaction.category.slug);
+    // forecast drops the event once there is nothing left to pay. It is listed as paid,
+    // with nothing to compare it with. Other money moved between accounts is not spent.
+    if (transaction.category === null || !transferCategorySlugs.has(transaction.category.slug)) {
+      if (transaction.type !== "transfer") everydaySpending.push(actualMinor);
+      continue;
+    }
 
     items.push({
       date: dateKey(transaction.occurredOn),
@@ -1995,9 +2048,9 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
       kind: transaction.type,
       reference_id: `transaction:${transaction.id}`,
       forecast_minor: null,
-      actual_minor: Math.abs(Number(transaction.amountMinor)),
+      actual_minor: actualMinor,
       variance_minor: null,
-      status: isOwnTransfer ? "settled" : "unexpected",
+      status: "settled",
       outlier: false,
       account_name: transaction.account?.name ?? null,
       actual_description: transaction.description,
@@ -2007,31 +2060,34 @@ export async function buildReconciliation(fromInput: Date, toInput: Date): Promi
   items.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
 
   const matched = items.filter((item) => item.status === "matched");
+  const missed = items.filter((item) => item.status === "missed");
   // Paying a card more than it asked for is not spending more than expected.
   const positiveVariances = matched
     .filter((item) => item.kind !== "credit_card")
     .map((item) => item.variance_minor ?? 0)
     .filter((variance) => variance > 0);
 
-  const forecastTotal = forecastOutflows.reduce((total, event) => total + event.forecastMinor, 0);
-  const actualTotal = items.reduce((total, item) => total + (item.actual_minor ?? 0), 0);
+  const sum = (amounts: Array<number | null>) => amounts.reduce<number>((total, amount) => total + (amount ?? 0), 0);
+  const forecastTotal = sum([...matched, ...missed].map((item) => item.forecast_minor));
+  const actualTotal = sum(matched.map((item) => item.actual_minor));
 
   return {
     from: dateKey(from),
     to: dateKey(to),
     currency: forecast.currency,
     summary: {
-      forecast_events: forecastOutflows.length,
+      forecast_events: expectedOutflows.length,
       matched_events: matched.length,
       pending_events: items.filter((item) => item.status === "pending").length,
-      missed_events: items.filter((item) => item.status === "missed").length,
+      missed_events: missed.length,
       settled_events: items.filter((item) => item.status === "settled").length,
-      unexpected_events: items.filter((item) => item.status === "unexpected").length,
       outliers: items.filter((item) => item.outlier).length,
       forecast_outflow_minor: forecastTotal,
       actual_outflow_minor: actualTotal,
       variance_minor: actualTotal - forecastTotal,
       variable_spend_buffer_minor: medianMinor(positiveVariances),
+      everyday_spend_minor: sum(everydaySpending),
+      everyday_spend_count: everydaySpending.length,
     },
     items,
   };

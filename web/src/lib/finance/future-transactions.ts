@@ -151,7 +151,11 @@ function joinTransfers(movements: Movement[], transferDays: number): Movement[] 
 /** Words too common to say what a payment is for. Banks put "card" on every purchase. */
 const commonWords = new Set(["and", "card", "for", "the"]);
 
-function sharesName(planned: PlannedPayment, description: string): boolean {
+/** Whether a bank description has a word of a payment's name in it, or of the account it goes to. */
+export function sharesName(
+  planned: Pick<PlannedPayment, "title" | "toAccountName">,
+  description: string,
+): boolean {
   const text = normaliseDetectedDescription(description);
   const names = [planned.title, planned.toAccountName ?? ""];
   if (names.flatMap(merchantWords).some((word) => !commonWords.has(word) && text.includes(word))) return true;
@@ -276,7 +280,7 @@ function paidEarly(planned: PlannedPayment, movement: Movement): boolean {
  * One entered for a later date gives the payment its date and amount. One that landed
  * before the payment was due has paid it, so the payment goes under `alreadyPaid`
  * instead. One that landed on the day or after leaves the payment in `events` on its own
- * day, and in `paid` as well, so the forecast knows not to wait for it.
+ * day, and in `paid` as well with that transaction, so the forecast knows not to wait for it.
  *
  * The best fits are settled first and each transaction stands for one payment only, so
  * one weekly payment entered early does not clear two weeks. `earlier` holds payments
@@ -309,7 +313,7 @@ export function claimPayments<T extends PlannedPayment>(
   }
 
   const events: T[] = [];
-  const paid = new Set<T>();
+  const paid = new Map<T, number>();
   const alreadyPaid: Array<T & { transactionId: number }> = [];
 
   for (const payment of planned) {
@@ -319,7 +323,7 @@ export function claimPayments<T extends PlannedPayment>(
       alreadyPaid.push({ ...payment, transactionId: movement.transactionId });
     } else {
       events.push(payment);
-      if (movement) paid.add(payment);
+      if (movement) paid.set(payment, movement.transactionId);
     }
   }
 

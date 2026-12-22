@@ -460,14 +460,14 @@ describe("the screens that read late bills", () => {
     expect(aside).toEqual([50_000, 50_000, 50_000, 50_000, 0]);
   });
 
-  it("stays missed on its own day in forecast accuracy, and waits when the range starts after it", async () => {
+  it("is waited for on its own day in forecast accuracy, and today when the range starts after it", async () => {
     const cheque = await createAccount("Cheque");
     await createBill(cheque.id, -3);
     const itemsFor = async (from: number, to: number) =>
       (await buildReconciliation(inDays(from), inDays(to))).items.map((item) => [item.date, item.status]);
 
-    expect(await itemsFor(-5, 10)).toEqual([[key(-3), "missed"]]);
-    expect(await itemsFor(-5, -1)).toEqual([[key(-3), "missed"]]);
+    expect(await itemsFor(-5, 10)).toEqual([[key(-3), "pending"]]);
+    expect(await itemsFor(-5, -1)).toEqual([[key(-3), "pending"]]);
     expect(await itemsFor(0, 10)).toEqual([[key(0), "pending"]]);
   });
 
@@ -517,7 +517,7 @@ describe("the screens that read late bills", () => {
   });
 
   it.each([
-    ["never paid", 0, [["missed", 40_000, null]]],
+    ["never paid", 0, [["pending", 40_000, null]]],
     ["paid on the day", 0, [["matched", 40_000, 40_000]]],
     ["paid late, with more than was asked", 2, [["matched", 40_000, 200_000]]],
   ])("shows a card payment %s in forecast accuracy", async (which, paidOn, expected) => {

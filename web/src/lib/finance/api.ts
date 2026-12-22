@@ -300,6 +300,8 @@ export interface ForecastEvent {
   payment_strategy?: 'minimum' | 'statement' | 'full_balance' | 'median'
   /** The transaction you entered for a later date that this is, or the one that already paid it. */
   transaction_id?: number
+  /** The transaction that paid it on its day or after, when that is what it was. */
+  paid_by?: number
   /** True when that transaction is left out of the budget. */
   exclude_from_budget?: boolean
   /** The day an overdue payment was due. Its `date` is today, when the forecast takes it off. */
@@ -342,11 +344,12 @@ export interface ReconciliationItem {
   label: string
   kind: string
   reference_id: string
+  /** Null for a card or bond payment that nothing was expected for. */
   forecast_minor: Money | null
   actual_minor: Money | null
   variance_minor: Money | null
-  /** `settled` = an obligation you marked paid that has no bank line matched to it yet. */
-  status: 'matched' | 'pending' | 'missed' | 'unexpected' | 'settled'
+  /** `settled` = paid, with either the bank line or the expected payment missing to compare. */
+  status: 'matched' | 'pending' | 'missed' | 'settled'
   outlier: boolean
   account_name: string | null
   actual_description: string | null
@@ -362,12 +365,15 @@ export interface ReconciliationData {
     pending_events: number
     missed_events: number
     settled_events: number
-    unexpected_events: number
     outliers: number
+    /** These three cover matched and missed payments only. */
     forecast_outflow_minor: Money
     actual_outflow_minor: Money
     variance_minor: Money
     variable_spend_buffer_minor: Money
+    /** Spending that was never a bill or a regular payment. It is not in `items`. */
+    everyday_spend_minor: Money
+    everyday_spend_count: number
   }
   items: ReconciliationItem[]
 }
@@ -966,8 +972,7 @@ export const api = {
   forecast: (from: string, to: string) =>
     request<{ data: ForecastData }>(`/cashflow/forecast${queryString({ from, to })}`),
 
-  reconciliation: (from: string, to: string) =>
-    request<{ data: ReconciliationData }>(`/cashflow/reconciliation${queryString({ from, to })}`),
+  reconciliation: () => request<{ data: ReconciliationData }>('/cashflow/reconciliation'),
 
   dismissedCashFlowEvents: () => request<{ data: string[] }>('/cashflow/dismissed-events'),
 

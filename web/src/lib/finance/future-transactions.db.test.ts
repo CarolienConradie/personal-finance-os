@@ -591,12 +591,10 @@ describe("the screens that read the forecast", () => {
     await enter(cheque.id, -1, -50_000, "Plumber");
     await enter(cheque.id, 5, -50_000, "Plumber");
 
-    const { items } = await buildReconciliation(inDays(-5), inDays(10));
+    const { items, summary } = await buildReconciliation(inDays(-5), inDays(10));
 
-    expect(items.map((item) => [item.date, item.status, item.actual_minor])).toEqual([
-      [key(-1), "unexpected", 50_000],
-      [key(5), "pending", null],
-    ]);
+    expect(items.map((item) => [item.date, item.status, item.actual_minor])).toEqual([[key(5), "pending", null]]);
+    expect(summary.everyday_spend_minor).toBe(50_000);
   });
 });
 
@@ -1038,7 +1036,7 @@ describe("a card payment made in parts, in forecast accuracy", () => {
 
     expect(items).toEqual([[due, "matched", 250_000, 250_000, "3 payments"]]);
     expect(summary).toMatchObject({
-      matched_events: 1, unexpected_events: 0, outliers: 0, forecast_outflow_minor: 250_000, actual_outflow_minor: 250_000,
+      matched_events: 1, everyday_spend_minor: 0, outliers: 0, forecast_outflow_minor: 250_000, actual_outflow_minor: 250_000,
     });
   });
 
@@ -1056,7 +1054,7 @@ describe("a card payment made in parts, in forecast accuracy", () => {
       [partPaid, "matched", 190_000, 190_000, "2 payments"],
     ]);
     expect(summary).toMatchObject({
-      unexpected_events: 0, forecast_outflow_minor: 250_000, actual_outflow_minor: 190_000, variance_minor: -60_000,
+      everyday_spend_minor: 0, forecast_outflow_minor: 190_000, actual_outflow_minor: 190_000, variance_minor: 0,
     });
   });
 
@@ -1085,7 +1083,7 @@ describe("a card payment made in parts, in forecast accuracy", () => {
       ["pending", later, null],
       ["matched", 250_000 - later, 250_000 - later],
     ]);
-    expect(summary).toMatchObject({ forecast_outflow_minor: 250_000 });
+    expect(summary).toMatchObject({ forecast_outflow_minor: 250_000 - later });
   });
 
   it("adds up everything paid when that is more than the card asked for", async () => {
@@ -1582,7 +1580,7 @@ describe("the screens that read the forecast, once a bill is paid early", () => 
     expect(items).toMatchObject([
       { date: key(5), label: "Northwind Internet", status: "matched", forecast_minor: 50_000, actual_minor: 52_000 },
     ]);
-    expect(summary).toMatchObject({ matched_events: 1, unexpected_events: 0, pending_events: 0 });
+    expect(summary).toMatchObject({ matched_events: 1, everyday_spend_minor: 0, pending_events: 0 });
   });
 
   it("does not wait for it in forecast accuracy when it was paid before the range", async () => {

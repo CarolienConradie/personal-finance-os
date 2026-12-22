@@ -304,10 +304,9 @@ export async function deletePrivateFile(relativePath: string | null): Promise<vo
 /**
  * The posted bank line that most likely paid an obligation.
  *
- * Linking the two keeps the obligation out of "unexpected" on the forecast accuracy
- * panel: without a link, reconciliation can only guess from date and amount, and a
- * payment that landed late or for a different amount gets reported twice — once as a
- * missed obligation and once as spending nobody planned for.
+ * Linking the two lets forecast accuracy compare them. Without a link it can only go by
+ * name, date and amount, and a payment that landed late or for a different amount is
+ * counted as everyday spending, with nothing to compare the obligation with.
  */
 export async function findObligationTransaction(options: {
   accountId: number | null;

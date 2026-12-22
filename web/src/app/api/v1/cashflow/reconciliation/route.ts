@@ -1,10 +1,14 @@
-import { connection, NextResponse, type NextRequest } from "next/server";
-import { buildReconciliation, resolveForecastRange } from "@/lib/finance/cashflow";
+import { connection, NextResponse } from "next/server";
+import { addDays, startOfDay } from "@/lib/dates";
+import { buildReconciliation } from "@/lib/finance/cashflow";
 
-export async function GET(request: NextRequest) {
+/** How far back the forecast is compared with what was paid. */
+const daysCompared = 30;
+
+export async function GET() {
   await connection();
 
-  const { from, to } = await resolveForecastRange(request.nextUrl.searchParams);
+  const today = startOfDay(new Date());
 
-  return NextResponse.json({ data: await buildReconciliation(from, to) });
+  return NextResponse.json({ data: await buildReconciliation(addDays(today, -daysCompared), today) });
 }
