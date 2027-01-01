@@ -1,12 +1,12 @@
 import { ArrowUpRight, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
 import type { TfsaSummary } from '@/lib/finance/api'
-import { formatMoney, formatPercent } from '@/lib/finance/format'
+import { formatDate, formatMoney, formatPercent } from '@/lib/finance/format'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 
 interface TfsaPanelProps {
-  taxYear: Pick<TfsaSummary, 'tax_year' | 'annual_contributions_minor' | 'annual_limit_minor' | 'lifetime_contributions_minor' | 'lifetime_limit_minor'> | null
+  taxYear: Pick<TfsaSummary, 'tax_year' | 'tax_year_starts_on' | 'tax_year_ends_on' | 'annual_contributions_minor' | 'annual_limit_minor' | 'lifetime_contributions_minor' | 'lifetime_limit_minor'> | null
 }
 
 export function TfsaPanel({ taxYear }: TfsaPanelProps) {
@@ -51,6 +51,12 @@ export function TfsaPanel({ taxYear }: TfsaPanelProps) {
             <span>{formatPercent(annualPercent, 1)} of annual limit</span>
             <span>{formatMoney(Math.max(0, annualLimit - annual))} left</span>
           </div>
+          {taxYear ? (
+            <p className="mt-3 text-xs text-ink-muted">
+              Tax year runs {formatDate(taxYear.tax_year_starts_on)} to{' '}
+              <span className="font-medium text-ink">{formatDate(taxYear.tax_year_ends_on)}</span>
+            </p>
+          ) : null}
         </div>
 
         <div className="mt-5 border-t border-line/70 pt-4">

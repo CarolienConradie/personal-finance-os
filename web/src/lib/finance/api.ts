@@ -230,6 +230,8 @@ export interface AccountSummary {
 
 export interface TfsaSummary {
   tax_year: string
+  tax_year_starts_on: string
+  tax_year_ends_on: string
   annual_contributions_minor: Money
   annual_limit_minor: Money
   annual_remaining_minor: Money

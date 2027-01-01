@@ -221,6 +221,8 @@ export async function getDashboardSummary(): Promise<DashboardData> {
     tfsa: data.tfsa
       ? {
           tax_year: data.tfsa.taxYear,
+          tax_year_starts_on: toDateString(data.tfsa.taxYearStartsOn),
+          tax_year_ends_on: toDateString(data.tfsa.taxYearEndsOn),
           annual_contributions_minor: toMoney(data.tfsa.annualContributionsMinor),
           annual_limit_minor: toMoney(data.tfsa.annualLimitMinor),
           annual_remaining_minor: toMoney(data.tfsa.annualRemainingMinor),

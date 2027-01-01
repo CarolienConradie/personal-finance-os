@@ -455,6 +455,8 @@ export async function getDashboardData(asOf?: Date) {
   );
   let tfsa: {
     taxYear: string;
+    taxYearStartsOn: Date;
+    taxYearEndsOn: Date;
     annualContributionsMinor: bigint;
     annualLimitMinor: bigint;
     annualRemainingMinor: bigint;
@@ -488,6 +490,8 @@ export async function getDashboardData(asOf?: Date) {
     const lifetime = lifetimeAggregate._sum.amountMinor ?? 0n;
     tfsa = {
       taxYear: taxRule.label,
+      taxYearStartsOn: taxRule.startsOn,
+      taxYearEndsOn: taxRule.endsOn,
       annualContributionsMinor: annual,
       annualLimitMinor: taxRule.tfsaAnnualLimitMinor,
       annualRemainingMinor: taxRule.tfsaAnnualLimitMinor > annual ? taxRule.tfsaAnnualLimitMinor - annual : 0n,
