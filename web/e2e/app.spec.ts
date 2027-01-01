@@ -75,3 +75,12 @@ test("reloads the budget chart as soon as the plan is saved", async ({ page }) =
   const planned = await page.evaluate(async () => (await (await fetch("/api/v1/budgets/current")).json()).data.planned_minor);
   expect(data.at(-1)?.planned_minor).toBe(planned);
 });
+
+test("shows the interest each savings account received this tax year", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/savings");
+  await expect(page.getByText(/interest received this tax year/)).toBeVisible();
+
+  const { data } = await page.evaluate(async () => (await fetch("/api/v1/savings")).json());
+  await expect(page.getByText("Interest this tax year")).toHaveCount(data.accounts.length);
+});

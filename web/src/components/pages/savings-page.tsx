@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Progress } from '@/components/ui/progress'
 import SavingsLoading from '@/app/(app)/savings/loading'
 import { api } from '@/lib/finance/api'
-import { formatMoney, formatPercent } from '@/lib/finance/format'
+import { formatDate, formatMoney, formatPercent } from '@/lib/finance/format'
 
 export function SavingsPage() {
   const savingsQuery = useQuery({
@@ -36,6 +36,7 @@ export function SavingsPage() {
   const { accounts, tax_year: taxYear } = savingsQuery.data.data
   const goals = goalsQuery.data?.data ?? []
   const total = accounts.reduce((sum, account) => sum + account.balance_minor, 0)
+  const interest = accounts.reduce((sum, account) => sum + account.tax_year_interest_minor, 0)
   const tfsaAccounts = accounts.filter((account) => account.product_type === 'tfsa')
   const annualPercent =
     taxYear && taxYear.tfsa_annual_limit_minor > 0
@@ -105,7 +106,14 @@ export function SavingsPage() {
       </div>
 
       <Card>
-        <CardHeader title="Savings accounts" subtitle="Interest-bearing vehicles and investment accounts" />
+        <CardHeader
+          title="Savings accounts"
+          subtitle={
+            taxYear
+              ? `${formatMoney(interest, { decimals: 2 })} interest received this tax year (${formatDate(taxYear.starts_on)} to ${formatDate(taxYear.ends_on)})`
+              : 'Interest-bearing vehicles and investment accounts'
+          }
+        />
         <CardContent className="pt-2">
           {accounts.length === 0 ? (
             <EmptyState icon={<PiggyBank className="size-5" />} title="No savings accounts" />
@@ -125,15 +133,23 @@ export function SavingsPage() {
                       {account.institution} · {account.product_type_label ?? 'Savings'}
                     </p>
                   </div>
-                  <div className="mr-4 text-right">
-                    <p className="text-xs text-ink-muted">This tax year</p>
-                    <p className="font-medium text-emerald tnum">+{formatMoney(account.tax_year_contributions_minor)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-medium text-ink tnum">{formatMoney(account.balance_minor)}</p>
-                    {account.interest_rate_bps ? (
-                      <p className="text-xs text-emerald">{(account.interest_rate_bps / 100).toFixed(2)}% p.a.</p>
-                    ) : null}
+                  <div className="flex w-full justify-between gap-6 sm:w-auto sm:text-right">
+                    <div>
+                      <p className="text-xs text-ink-muted">Paid in this tax year</p>
+                      <p className="font-medium text-ink tnum">{formatMoney(account.tax_year_contributions_minor)}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-ink-muted">Interest this tax year</p>
+                      <p className="font-medium text-emerald tnum">
+                        {formatMoney(account.tax_year_interest_minor, { decimals: 2 })}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-medium text-ink tnum">{formatMoney(account.balance_minor)}</p>
+                      {account.interest_rate_bps ? (
+                        <p className="text-xs text-emerald">{(account.interest_rate_bps / 100).toFixed(2)}% p.a.</p>
+                      ) : null}
+                    </div>
                   </div>
                 </li>
               ))}
