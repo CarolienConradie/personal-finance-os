@@ -13,7 +13,7 @@ I built this for myself. Spreadsheets told me what had already happened. I wante
 
 ## What it does
 
-- **Dashboard**: net worth, what you can still spend this month, and when the next pay lands.
+- **Dashboard**: what is safe to spend this month, when the next pay lands, and net worth.
 - **Budget**: a monthly plan in envelopes, checked against what you really spent.
 - **Cash flow**: your main account's balance, day by day, up to the next payday.
 - **Income**: upload a payslip PDF and it reads the gross, net, PAYE and UIF.

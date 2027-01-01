@@ -27,6 +27,7 @@ test("refuses a wrong password, and offers no demo on the owner's app", async ({
 
 test("signs in to the dashboard and opens the other screens", async ({ page }) => {
   await signIn(page);
+  await expect(page.getByRole("heading", { name: "Safe to spend" })).toBeVisible();
   await expect(page.getByText("Spendable now")).toBeVisible();
   await expect(page.getByText(/^R.+ (extra|short)$/)).toBeVisible();
   await expect(page.getByText("Net worth").first()).toBeVisible();

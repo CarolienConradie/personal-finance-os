@@ -68,6 +68,16 @@ _Avoid_: Reconciliation, forecast versus actual
 Money spent that was never a bill or a regular payment, such as groceries or a coffee. Forecast accuracy adds it up and leaves it out of the comparison. Money moved between your own accounts is not part of it.
 _Avoid_: Unexpected spending, not forecast
 
+## Spending
+
+**Spendable now**:
+Cash and savings not marked as reserved, less everything owed.
+_Avoid_: Available balance
+
+**Safe to spend**:
+The lower of what is left in the month's budget and what is spendable now, less the bills still to come. It is never below zero.
+_Avoid_: Disposable income
+
 ## Net worth
 
 **Net worth**:

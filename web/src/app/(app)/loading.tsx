@@ -27,19 +27,11 @@ function DashboardLoading() {
         <Skeleton className="h-7 w-32 rounded-full" />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <PanelSkeleton className="h-full xl:col-span-2" titleWidth="w-28" subtitleWidth="w-64">
-          <Skeleton className="h-[260px] w-full" />
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            <Skeleton className="h-14 w-full" />
-            <Skeleton className="h-14 w-full" />
-            <Skeleton className="h-14 w-full" />
-          </div>
-        </PanelSkeleton>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
-          <StatSkeleton />
-          <StatSkeleton />
-        </div>
+      <StatSkeleton className="h-44" />
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <StatSkeleton className="h-44" />
+        <StatSkeleton className="h-44" />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -51,6 +43,19 @@ function DashboardLoading() {
       <PanelSkeleton titleWidth="w-24" subtitleWidth="w-72">
         <Skeleton className="h-12 w-full" />
       </PanelSkeleton>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <PanelSkeleton>
+          <Skeleton className="h-64 w-full" />
+        </PanelSkeleton>
+        <PanelSkeleton>
+          <div className="space-y-3">
+            {Array.from({ length: 5 }).map((_, index) => (
+              <Skeleton key={index} className="h-12 w-full" />
+            ))}
+          </div>
+        </PanelSkeleton>
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
         <PanelSkeleton className="h-full xl:col-span-2" titleWidth="w-28" subtitleWidth="w-64">
@@ -66,21 +71,8 @@ function DashboardLoading() {
         </PanelSkeleton>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <PanelSkeleton>
-          <Skeleton className="h-64 w-full" />
-        </PanelSkeleton>
-        <PanelSkeleton>
-          <div className="space-y-3">
-            {Array.from({ length: 5 }).map((_, index) => (
-              <Skeleton key={index} className="h-12 w-full" />
-            ))}
-          </div>
-        </PanelSkeleton>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {Array.from({ length: 3 }).map((_, index) => (
+      <div className="grid gap-4 md:grid-cols-2">
+        {Array.from({ length: 4 }).map((_, index) => (
           <PanelSkeleton key={index}>
             <div className="space-y-3">
               {Array.from({ length: 4 }).map((_, row) => (

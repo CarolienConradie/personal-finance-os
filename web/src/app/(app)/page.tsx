@@ -8,6 +8,7 @@ import { CashFlowPanel } from '@/components/dashboard/cash-flow-panel'
 import { GoalsPanel } from '@/components/dashboard/goals-panel'
 import { KpiCard } from '@/components/dashboard/kpi-card'
 import { NetWorthPanel } from '@/components/dashboard/net-worth-panel'
+import { SafeToSpendPanel } from '@/components/dashboard/safe-to-spend-panel'
 import { SpendableBudgetBar } from '@/components/dashboard/spendable-budget-bar'
 import { SpendingPanel } from '@/components/dashboard/spending-panel'
 import { TfsaPanel } from '@/components/dashboard/tfsa-panel'
@@ -19,17 +20,14 @@ export default async function DashboardPage() {
   const [dashboard, goals] = await Promise.all([getDashboardSummary(), getGoals()])
   const { kpis, charts, budget, upcoming, accounts, tfsa, alerts, payday, period } = dashboard
   const budgetAvailable = kpis.budget_available_minor ?? 0
-  const daysLeft = Math.max(1, kpis.budget_days_left)
-  const perDay = Math.floor(budgetAvailable / daysLeft)
   const month = period.label.split(' ')[0]
-  const dayWord = daysLeft === 1 ? 'day' : 'days'
-  // A month with no plan has nothing to spread out, which is not the same as having
-  // spent it all.
   const budgetHint = kpis.budget_available_minor === null
     ? `No budget set for ${month} yet`
-    : budgetAvailable > 0
-      ? `${daysLeft} ${dayWord} left in ${month} — about ${formatMoney(perDay)} a day`
-      : `${daysLeft} ${dayWord} left in ${month}, and the budget is already spent`
+    : (kpis.budget_remaining_minor ?? 0) < 0
+      ? 'Already over budget this month'
+      : budgetAvailable < 0
+        ? 'Bills still to come are more than what is left'
+        : 'Left in the budget after bills still to come'
   const spendableBreakdown = kpis.owed_minor > 0
     ? `${formatMoney(kpis.liquid_minor)} liquid − ${formatMoney(kpis.owed_minor)} owed`
     : `${formatMoney(kpis.liquid_minor)} liquid · nothing owed`
@@ -93,15 +91,9 @@ export default async function DashboardPage() {
         <Badge tone="slate">Data as of {formatDate(dashboard.as_of)}</Badge>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="h-full xl:col-span-2">
-          <NetWorthPanel kpis={kpis} series={charts.net_worth} asOf={dashboard.as_of} />
-        </div>
+      <SafeToSpendPanel kpis={kpis} month={month} />
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
-          {spendableCards.map(({ node }) => node)}
-        </div>
-      </div>
+      <div className="grid gap-4 sm:grid-cols-2">{spendableCards.map(({ node }) => node)}</div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
@@ -148,6 +140,8 @@ export default async function DashboardPage() {
 
       <AlertsPanel alerts={alerts} />
 
+      <BudgetUpcomingRow budget={budget} upcoming={upcoming} />
+
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="h-full xl:col-span-2">
           <CashFlowPanel data={charts.income_vs_expenses} />
@@ -155,9 +149,8 @@ export default async function DashboardPage() {
         <SpendingPanel data={charts.spending_by_category} />
       </div>
 
-      <BudgetUpcomingRow budget={budget} upcoming={upcoming} />
-
-      <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid items-stretch gap-4 md:grid-cols-2">
+        <NetWorthPanel kpis={kpis} series={charts.net_worth} asOf={dashboard.as_of} />
         <AccountsPanel accounts={accounts} />
         <GoalsPanel goals={goals} />
         <TfsaPanel taxYear={tfsa} />

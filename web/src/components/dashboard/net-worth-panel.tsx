@@ -20,13 +20,13 @@ export function NetWorthPanel({ kpis, series, asOf }: NetWorthPanelProps) {
   const positive = change >= 0
 
   return (
-    <Card className="relative h-full overflow-hidden p-6 sm:p-7">
+    <Card className="relative flex h-[24rem] flex-col overflow-hidden p-6">
       <div className="pointer-events-none absolute -right-20 -top-24 size-64 rounded-full bg-emerald/10 blur-3xl" />
 
       <div className="relative flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[0.68rem] font-medium uppercase tracking-[0.2em] text-ink-muted/75">Net worth</p>
-          <p className="mt-3 font-display text-[2.9rem] leading-none tracking-tight text-ink tnum sm:text-[3.4rem]">
+          <p className="mt-3 font-display text-[2rem] leading-none text-ink tnum">
             {formatMoney(kpis.net_worth_minor)}
           </p>
           <p className="mt-2 text-xs text-ink-muted">Across the accounts you count, as of {asOf}</p>
@@ -48,8 +48,8 @@ export function NetWorthPanel({ kpis, series, asOf }: NetWorthPanelProps) {
         </div>
       </div>
 
-      <div className="mt-6 h-[260px] w-full">
-        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 800, height: 260 }}>
+      <div className="mt-4 min-h-0 w-full flex-1">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 500, height: 150 }}>
           <AreaChart data={series} margin={{ top: 10, right: 4, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id="netWorthFill" x1="0" y1="0" x2="0" y2="1">
@@ -108,7 +108,7 @@ function Breakdown({ label, value }: { label: string; value: number }) {
   return (
     <div className="min-w-0">
       <p className="text-[0.65rem] uppercase tracking-[0.16em] text-ink-muted/60">{label}</p>
-      <p className="mt-1 font-display text-base text-ink tnum sm:text-xl">{formatMoney(value)}</p>
+      <p className="mt-1 font-display text-base text-ink tnum">{formatMoney(value)}</p>
     </div>
   )
 }
