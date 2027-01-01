@@ -23,6 +23,7 @@ interface KpiCardProps {
   className?: string
   footerClassName?: string
   badge?: ReactNode
+  children?: ReactNode
 }
 
 export function KpiCard({
@@ -34,6 +35,7 @@ export function KpiCard({
   className,
   footerClassName,
   badge,
+  children,
 }: KpiCardProps) {
   return (
     <Card className={cn('p-5 transition hover:shadow-lift', className)}>
@@ -50,6 +52,8 @@ export function KpiCard({
         {badge}
         {hint ? <span>{hint}</span> : null}
       </div>
+
+      {children}
     </Card>
   )
 }

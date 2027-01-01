@@ -8,6 +8,7 @@ import { CashFlowPanel } from '@/components/dashboard/cash-flow-panel'
 import { GoalsPanel } from '@/components/dashboard/goals-panel'
 import { KpiCard } from '@/components/dashboard/kpi-card'
 import { NetWorthPanel } from '@/components/dashboard/net-worth-panel'
+import { SpendableBudgetBar } from '@/components/dashboard/spendable-budget-bar'
 import { SpendingPanel } from '@/components/dashboard/spending-panel'
 import { TfsaPanel } from '@/components/dashboard/tfsa-panel'
 import { Badge } from '@/components/ui/badge'
@@ -32,12 +33,6 @@ export default async function DashboardPage() {
   const spendableBreakdown = kpis.owed_minor > 0
     ? `${formatMoney(kpis.liquid_minor)} liquid − ${formatMoney(kpis.owed_minor)} owed`
     : `${formatMoney(kpis.liquid_minor)} liquid · nothing owed`
-  // Against the budget before commitments, since this money still has to pay those too.
-  const budgetLeft = kpis.budget_remaining_minor ?? 0
-  const overBudgetLeft = kpis.discretionary_minor - budgetLeft
-  const spendableVersusBudget = budgetLeft > 0
-    ? `${overBudgetLeft === 0 ? 'The same as' : `${formatMoney(Math.abs(overBudgetLeft))} ${overBudgetLeft > 0 ? 'more' : 'less'} than`} the ${formatMoney(budgetLeft)} left in your budget`
-    : null
   const spendableCards = [
     {
       value: kpis.discretionary_minor,
@@ -46,17 +41,17 @@ export default async function DashboardPage() {
           key="spendable"
           label="Spendable now"
           value={formatMoney(kpis.discretionary_minor)}
-          hint={
-            <>
-              Liquid money less what you owe on cards and loans
-              {spendableVersusBudget ? <span className="mt-1 block tnum">{spendableVersusBudget}</span> : null}
-            </>
-          }
+          hint="Liquid money less what you owe on cards and loans"
           icon={Gauge}
           tone={kpis.discretionary_minor < 0 ? 'terracotta' : 'emerald'}
           footerClassName="pt-2"
           badge={<Badge tone="neutral">{spendableBreakdown}</Badge>}
-        />
+        >
+          <SpendableBudgetBar
+            spendable={kpis.discretionary_minor}
+            budgetLeft={kpis.budget_remaining_minor ?? 0}
+          />
+        </KpiCard>
       ),
     },
     {
