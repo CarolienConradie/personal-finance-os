@@ -43,6 +43,41 @@ const statusLabel: Record<string, string> = {
   failed: 'Could not read text',
 }
 
+/** Each deduction with its amount, and whatever part of the total the payslip does not name. */
+function DeductionBreakdown({ payslip, form }: { payslip: Payslip; form: ReviewForm }) {
+  const total = parseRandInput(form.deductions) ?? 0
+  const listed = payslip.deductions.length > 0
+    ? payslip.deductions
+    : [
+        { label: 'PAYE', amount_minor: parseRandInput(form.paye) ?? 0 },
+        { label: 'UIF', amount_minor: parseRandInput(form.uif) ?? 0 },
+      ].filter((deduction) => deduction.amount_minor > 0)
+  const unlisted = total - listed.reduce((sum, deduction) => sum + deduction.amount_minor, 0)
+  const rows = unlisted > 0 ? [...listed, { label: 'Other deductions', amount_minor: unlisted }] : listed
+
+  if (rows.length === 0) return null
+
+  return (
+    <div className="rounded-2xl bg-surface-muted p-4 sm:col-span-2">
+      <p className="text-xs font-medium text-ink">Where your deductions went</p>
+      <ul className="mt-2 divide-y divide-line/60 text-sm">
+        {rows.map((deduction, index) => (
+          <li key={index} className="flex justify-between gap-4 py-2">
+            <span className="text-ink-muted">{deduction.label}</span>
+            <span className="shrink-0 text-ink tnum">{formatMoney(deduction.amount_minor, { decimals: 2 })}</span>
+          </li>
+        ))}
+      </ul>
+      {unlisted < 0 && total > 0 ? (
+        <p className="mt-2 text-xs text-ochre">
+          These add up to {formatMoney(-unlisted, { decimals: 2 })} more than the total deductions above, so check them
+          against the payslip.
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 export function IncomePage() {
   const router = useRouter()
   const queryClient = useQueryClient()
@@ -588,6 +623,8 @@ export function IncomePage() {
                 placeholder="0.00"
               />
             </Field>
+
+            <DeductionBreakdown payslip={review} form={form} />
 
             {incomeSources.length > 0 ? (
               <Field

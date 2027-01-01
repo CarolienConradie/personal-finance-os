@@ -1,4 +1,5 @@
 import { readPrivateFile } from "@/lib/finance/mutations";
+import { parseAmount, splitTokens } from "@/lib/finance/payslip-deductions";
 
 
 const MONTHS: Record<string, number> = {
@@ -58,25 +59,6 @@ function emptyParse(warnings: string[]): ParsedPayslip {
     text: "",
     status: "failed",
   };
-}
-
-function splitTokens(line: string): string[] {
-  return line
-    .split(/\s*\|\s*|\t+/)
-    .map((token) => token.trim())
-    .filter(Boolean);
-}
-
-function parseAmount(token: string): number | null {
-  const match = token.match(/-?\d[\d\s,]*(?:\.\d+)?/);
-
-  if (!match) return null;
-
-  const value = Number(match[0].replace(/[\s,]/g, ""));
-
-  if (!Number.isFinite(value)) return null;
-
-  return Math.round(value * 100);
 }
 
 function parseDateValue(token: string): Date | null {

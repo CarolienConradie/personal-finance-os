@@ -18,6 +18,7 @@ import {
   toMoney,
   toMoneyOrNull,
 } from "@/lib/finance/serializers";
+import { payslipDeductions } from "@/lib/finance/payslip-deductions";
 
 export async function POST(request: Request) {
   return handle(async () => {
@@ -105,6 +106,7 @@ export async function GET() {
       paye_minor: toMoneyOrNull(payslip.payeMinor),
       uif_minor: toMoneyOrNull(payslip.uifMinor),
       deductions_minor: toMoneyOrNull(payslip.deductionsMinor),
+      deductions: payslipDeductions(payslip.extractedText),
       parse_status: payslip.parseStatus,
       warnings: stringArray(metadata.warnings),
       text_preview: payslip.extractedText ? payslip.extractedText.slice(0, 1200) : null,

@@ -84,3 +84,12 @@ test("shows the interest each savings account received this tax year", async ({ 
   const { data } = await page.evaluate(async () => (await fetch("/api/v1/savings")).json());
   await expect(page.getByText("Interest this tax year")).toHaveCount(data.accounts.length);
 });
+
+test("breaks a payslip's deductions down when it is reviewed", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/income");
+  await page.getByRole("button", { name: "Review" }).first().click();
+
+  const breakdown = page.getByText("Where your deductions went").locator("..");
+  await expect(breakdown.getByRole("listitem")).toHaveText([/^PAYE/, /^UIF/, /^Other deductions/]);
+});

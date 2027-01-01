@@ -21,6 +21,7 @@ import type {
   Payslip,
   RecurringPayment,
 } from "@/lib/finance/api";
+import { payslipDeductions } from "@/lib/finance/payslip-deductions";
 
 export const creditScoreBands = [
   { key: "climbing", label: "Let's start climbing", min: 0, max: 598, tone: "terracotta" },
@@ -452,6 +453,7 @@ export function serializePayslip(payslip: PayslipWithRelations): Payslip {
     paye_minor: toMoneyOrNull(payslip.payeMinor),
     uif_minor: toMoneyOrNull(payslip.uifMinor),
     deductions_minor: toMoneyOrNull(payslip.deductionsMinor),
+    deductions: payslipDeductions(payslip.extractedText),
     parse_status: payslip.parseStatus,
     warnings,
     text_preview: payslip.extractedText ? payslip.extractedText.slice(0, 1200) : null,

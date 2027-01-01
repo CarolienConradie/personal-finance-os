@@ -754,6 +754,11 @@ export interface CreditScoresData {
   history: CreditScore[]
 }
 
+export interface PayslipDeduction {
+  label: string
+  amount_minor: Money
+}
+
 export interface Payslip {
   id: number
   original_filename: string
@@ -768,6 +773,8 @@ export interface Payslip {
   paye_minor: Money | null
   uif_minor: Money | null
   deductions_minor: Money | null
+  /** Each deduction listed on the payslip; empty when its layout has no list to read. */
+  deductions: PayslipDeduction[]
   parse_status: string
   warnings: string[]
   text_preview: string | null
