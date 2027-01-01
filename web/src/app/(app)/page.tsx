@@ -32,6 +32,12 @@ export default async function DashboardPage() {
   const spendableBreakdown = kpis.owed_minor > 0
     ? `${formatMoney(kpis.liquid_minor)} liquid − ${formatMoney(kpis.owed_minor)} owed`
     : `${formatMoney(kpis.liquid_minor)} liquid · nothing owed`
+  // Against the budget before commitments, since this money still has to pay those too.
+  const budgetLeft = kpis.budget_remaining_minor ?? 0
+  const overBudgetLeft = kpis.discretionary_minor - budgetLeft
+  const spendableVersusBudget = budgetLeft > 0
+    ? `${overBudgetLeft === 0 ? 'The same as' : `${formatMoney(Math.abs(overBudgetLeft))} ${overBudgetLeft > 0 ? 'more' : 'less'} than`} the ${formatMoney(budgetLeft)} left in your budget`
+    : null
   const spendableCards = [
     {
       value: kpis.discretionary_minor,
@@ -40,7 +46,12 @@ export default async function DashboardPage() {
           key="spendable"
           label="Spendable now"
           value={formatMoney(kpis.discretionary_minor)}
-          hint="Liquid money less what you owe on cards and loans"
+          hint={
+            <>
+              Liquid money less what you owe on cards and loans
+              {spendableVersusBudget ? <span className="mt-1 block tnum">{spendableVersusBudget}</span> : null}
+            </>
+          }
           icon={Gauge}
           tone={kpis.discretionary_minor < 0 ? 'terracotta' : 'emerald'}
           footerClassName="pt-2"
