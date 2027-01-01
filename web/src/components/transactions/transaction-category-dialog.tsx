@@ -72,7 +72,6 @@ export function TransactionCategoryDialog({ transaction }: { transaction: Transa
         queryClient.invalidateQueries({ queryKey: ['budget'] }),
         queryClient.invalidateQueries({ queryKey: ['cashflow'] }),
         queryClient.invalidateQueries({ queryKey: ['reports'] }),
-        queryClient.invalidateQueries({ queryKey: ['budget-usage'] }),
       ])
       toast.success(
         canApplyFuture && applyFuture

@@ -56,3 +56,21 @@ test("imports a statement once it has been reviewed", async ({ page }) => {
   await page.goto("/transactions");
   await expect(page.getByText("E2E CORNER BAKERY").first()).toBeVisible();
 });
+
+test("reloads the budget chart as soon as the plan is saved", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/budget");
+  // Comes from the chart's data, so the first load is done once it shows.
+  await expect(page.getByText("Last month in total")).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit plan" }).click();
+  await page.getByLabel("Housing budget").fill("1000");
+  const reloaded = page.waitForResponse((response) => response.url().includes("/api/v1/budgets/usage"), {
+    timeout: 10_000,
+  });
+  await page.getByRole("button", { name: "Save budget" }).click();
+
+  const { data } = (await (await reloaded).json()) as { data: { planned_minor: number }[] };
+  const planned = await page.evaluate(async () => (await (await fetch("/api/v1/budgets/current")).json()).data.planned_minor);
+  expect(data.at(-1)?.planned_minor).toBe(planned);
+});

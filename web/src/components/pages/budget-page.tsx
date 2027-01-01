@@ -16,6 +16,15 @@ import { BUDGET_GROUPS, budgetEnvelopeExplanation, budgetGroupForSlug } from '@/
 import { formatDate, formatMoney, formatPercent } from '@/lib/finance/format'
 import { cn } from '@/lib/finance/utils'
 
+function LastMonthSpend({ spent, budgeted }: { spent: number; budgeted: number | null }) {
+  return (
+    <>
+      <span className="font-medium text-ink">{formatMoney(spent)} spent</span>
+      {budgeted === null ? ', no budget set' : ` of ${formatMoney(budgeted)} budgeted`}
+    </>
+  )
+}
+
 export function BudgetPage() {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['budget'],
@@ -29,11 +38,13 @@ export function BudgetPage() {
     enabled: Boolean(budget),
   })
   const usageQuery = useQuery({
-    queryKey: ['budget-usage'],
+    // Under 'budget' so that whatever refreshes the budget refreshes its chart too.
+    queryKey: ['budget', 'usage'],
     queryFn: () => api.budgetUsage(),
     enabled: Boolean(budget),
   })
   const suggestion = suggestionQuery.data?.data
+  const lastMonth = usageQuery.data?.data.at(-2)
   const plannedSpend = budget?.lines.reduce((total, line) => total + line.planned_minor, 0) ?? 0
   const plannedSaving = (suggestion?.income_minor ?? 0) - plannedSpend
   const savingsDelta = plannedSaving - (suggestion?.savings_goal_minor ?? 0)
@@ -207,6 +218,14 @@ export function BudgetPage() {
       <Card>
         <CardHeader title="Envelopes" subtitle="Budget roots roll up their child categories" />
         <CardContent>
+          {lastMonth ? (
+            <div className="mb-6 flex flex-wrap justify-between gap-x-3 gap-y-1 rounded-xl bg-surface-muted px-4 py-3 text-sm text-ink-muted">
+              <span>Last month in total</span>
+              <span className="tnum">
+                <LastMonthSpend spent={lastMonth.actual_minor} budgeted={lastMonth.planned_minor} />
+              </span>
+            </div>
+          ) : null}
           <div className="space-y-7">
             {groups.map((group) => (
               <div key={group.id}>
@@ -224,7 +243,6 @@ export function BudgetPage() {
                 <div className="space-y-5">
                   {group.lines.map((line) => {
                     const tone = line.percent > 100 ? 'terracotta' : line.percent > 80 ? 'ochre' : 'emerald'
-                    const priorVariance = line.prior_month_variance_minor
 
                     return (
                       <div key={line.id} title={budgetEnvelopeExplanation(line.slug)}>
@@ -247,22 +265,24 @@ export function BudgetPage() {
                           <Progress value={line.percent} tone={tone} trackClassName="h-2.5" />
                         </div>
 
-                        <div className="mt-1.5 flex justify-between text-xs text-ink-muted">
+                        <div className="mt-1.5 flex justify-between gap-3 text-xs text-ink-muted">
                           <span>{formatMoney(line.remaining_minor)} remaining</span>
-                          {priorVariance === null ? (
+                          {line.prior_month_spent_minor === null ? (
                             <span>No prior month comparison</span>
                           ) : (
                             <span
-                              className={priorVariance >= 0 ? 'text-emerald' : 'text-terracotta'}
+                              className="text-right tnum"
                               title={
                                 line.prior_month_plan_from
                                   ? `Measured against the plan saved for ${line.prior_month_plan_from}.`
                                   : undefined
                               }
                             >
-                              Last month: {formatMoney(Math.abs(priorVariance))}{' '}
-                              {priorVariance === 0 ? 'on budget' : priorVariance > 0 ? 'less than' : 'more than'}{' '}
-                              budget
+                              Last month:{' '}
+                              <LastMonthSpend
+                                spent={line.prior_month_spent_minor}
+                                budgeted={line.prior_month_planned_minor}
+                              />
                             </span>
                           )}
                         </div>

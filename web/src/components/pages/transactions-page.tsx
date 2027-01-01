@@ -286,7 +286,6 @@ function BudgetExclusionToggle({ transaction }: { transaction: Transaction }) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['transactions'] }),
         queryClient.invalidateQueries({ queryKey: ['budget'] }),
-        queryClient.invalidateQueries({ queryKey: ['budget-usage'] }),
         queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
       ])
       toast.success(next ? 'Left out of your budget' : 'Counting toward your budget again')
